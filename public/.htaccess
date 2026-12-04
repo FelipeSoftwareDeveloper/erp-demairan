@@ -1,0 +1,33 @@
+# Apache / LiteSpeed (HostGator, cPanel). The site's document root must be this public/ folder.
+Options -Indexes -MultiViews
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # PHP-FPM/FastCGI drops the Authorization header: keep it for the OAuth bearer tokens (/mcp).
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Force HTTPS (also behind Cloudflare, which sends X-Forwarded-Proto).
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+    RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    # Certificate validation (AutoSSL) is served as plain files.
+    RewriteRule ^\.well-known/acme-challenge/ - [L]
+
+    # Existing files (css, js, images) are served directly; everything else goes to the app.
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteRule ^ index.php [L]
+</IfModule>
+
+<IfModule mod_headers.c>
+    Header always set Strict-Transport-Security "max-age=31536000" env=HTTPS
+</IfModule>
+
+# Never serve dotfiles (except the routes under /.well-known, which go to index.php above).
+<FilesMatch "^\.(?!well-known)">
+    Require all denied
+</FilesMatch>

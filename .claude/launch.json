@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "erp",
+      "runtimeExecutable": "php",
+      "runtimeArgs": ["-d", "extension=pdo_sqlite", "-S", "127.0.0.1:8000", "-t", "public", "public/index.php"],
+      "port": 8000,
+      "env": { "DB_DRIVER": "sqlite", "DB_PATH": "storage/database.sqlite", "APP_ENV": "local", "APP_DEBUG": "1", "APP_URL": "http://localhost:8000" }
+    }
+  ]
+}

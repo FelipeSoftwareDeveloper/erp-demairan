@@ -1,0 +1,117 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * ERP command line.
+ *   php erp migrate                   run pending migrations
+ *   php erp migrate:fresh [--seed]    drop everything, migrate (and load demo data)
+ *   php erp seed                      load demo data into an empty database
+ *   php erp schema:dump [driver]      write database/sql/<driver>/schema.sql (mysql, pgsql)
+ *   php erp payroll [YYYY-MM]         book payroll costs for a month
+ *   php erp user:invite <email> <name> [admin|manager|employee]
+ *                                     create (or reset) a user and print a one-time link to set the password
+ *
+ * With APP_ENV=production, migrate:fresh and seed refuse to run (they wipe data or add demo users).
+ */
+
+define('BASE_PATH', __DIR__);
+require BASE_PATH . '/src/bootstrap.php';
+
+use App\Core\Database;
+use App\Core\Migrator;
+use App\Modules\Finance\FinanceService;
+
+$command = $argv[1] ?? 'help';
+$args = array_slice($argv, 2);
+
+$connect = static function (): Database {
+    $config = require BASE_PATH . '/config/app.php';
+    return new Database($config['database']);
+};
+
+$production = (require BASE_PATH . '/config/app.php')['env'] === 'production';
+
+try {
+    if ($production && in_array($command, ['migrate:fresh', 'seed'], true)) {
+        throw new RuntimeException("'$command' is disabled in production (APP_ENV=production): it would wipe data or create demo users.");
+    }
+
+    switch ($command) {
+        case 'migrate':
+            $ran = (new Migrator($connect()))->migrate();
+            echo $ran ? 'Migrated: ' . implode(', ', $ran) . PHP_EOL : 'Nothing to migrate.' . PHP_EOL;
+            break;
+
+        case 'migrate:fresh':
+            $db = $connect();
+            $ran = (new Migrator($db))->fresh();
+            echo 'Migrated: ' . count($ran) . ' migrations.' . PHP_EOL;
+            if (in_array('--seed', $args, true)) {
+                require BASE_PATH . '/database/seeds/DemoSeeder.php';
+                (new DemoSeeder($db))->run();
+                echo 'Demo data loaded.' . PHP_EOL;
+            }
+            break;
+
+        case 'seed':
+            require BASE_PATH . '/database/seeds/DemoSeeder.php';
+            (new DemoSeeder($connect()))->run();
+            echo 'Demo data loaded.' . PHP_EOL;
+            break;
+
+        case 'schema:dump':
+            // Compiles the migrations offline: no connection needed.
+            $migrator = new Migrator(null);
+            foreach ($args ?: ['mysql', 'pgsql'] as $driver) {
+                $dir = BASE_PATH . "/database/sql/$driver";
+                if (!is_dir($dir)) {
+                    mkdir($dir, 0775, true);
+                }
+                file_put_contents("$dir/schema.sql", $migrator->dump($driver));
+                echo "Wrote database/sql/$driver/schema.sql" . PHP_EOL;
+            }
+            break;
+
+        case 'payroll':
+            $month = $args[0] ?? date('Y-m');
+            if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) {
+                throw new InvalidArgumentException('Use the format YYYY-MM.');
+            }
+            $count = (new FinanceService($connect()))->bookPayroll($month);
+            echo "Booked $count payroll entries for $month." . PHP_EOL;
+            break;
+
+        case 'user:invite':
+            [$email, $name, $role] = [$args[0] ?? '', $args[1] ?? '', $args[2] ?? 'employee'];
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL) || trim($name) === '' || !in_array($role, ['admin', 'manager', 'employee'], true)) {
+                throw new InvalidArgumentException('Usage: php erp user:invite <email> "<name>" [admin|manager|employee]');
+            }
+            $db = $connect();
+            $now = date('Y-m-d H:i:s');
+            $id = (int) $db->value('SELECT id FROM users WHERE LOWER(email) = ?', [mb_strtolower($email)]);
+            if ($id === 0) {
+                $id = $db->insert('users', [
+                    'name' => trim($name),
+                    'email' => mb_strtolower($email),
+                    // Random unusable password until the owner sets one through the link.
+                    'password_hash' => password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT),
+                    'role' => $role,
+                    'active' => 1,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            }
+            $token = App\Modules\Dashboard\PasswordSetupController::issue($db, $id);
+            $url = (require BASE_PATH . '/config/app.php')['url'];
+            echo "Password link for $email (valid " . App\Modules\Dashboard\PasswordSetupController::TTL_HOURS . "h, single use):" . PHP_EOL;
+            echo "$url/password/setup?token=$token" . PHP_EOL;
+            break;
+
+        default:
+            echo 'Commands: migrate, migrate:fresh [--seed], seed, schema:dump [mysql|pgsql], payroll [YYYY-MM], user:invite <email> <name> [role]' . PHP_EOL;
+    }
+} catch (Throwable $e) {
+    fwrite(STDERR, 'Error: ' . $e->getMessage() . PHP_EOL);
+    exit(1);
+}

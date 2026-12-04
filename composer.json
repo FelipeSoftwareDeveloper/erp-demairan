@@ -1,0 +1,27 @@
+{
+    "name": "demairan/erp",
+    "description": "ERP modular para empresas de software (CRM, vendas, faturamento, custos, RH e agenda).",
+    "type": "project",
+    "license": "proprietary",
+    "require": {
+        "php": ">=8.1",
+        "ext-pdo": "*",
+        "ext-mbstring": "*",
+        "ext-fileinfo": "*"
+    },
+    "suggest": {
+        "ext-pdo_mysql": "Para MySQL",
+        "ext-pdo_pgsql": "Para PostgreSQL"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        },
+        "files": ["src/Support/helpers.php"]
+    },
+    "scripts": {
+        "migrate": "php erp migrate",
+        "fresh": "php erp migrate:fresh --seed",
+        "serve": "php -S 127.0.0.1:8000 -t public public/index.php"
+    }
+}
