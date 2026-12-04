@@ -1,5 +1,6 @@
 .env
 /storage/*.sqlite
+/storage/*.lock
 /storage/uploads/*
 !/storage/uploads/.gitkeep
 /vendor/

@@ -60,6 +60,7 @@ final class Module extends BaseModule
             $r->get('/orders', [OrdersController::class, 'index']);
             $r->get('/orders/{id}', [OrdersController::class, 'show']);
             $r->post('/orders/{id}/status', [OrdersController::class, 'status']);
+            $r->post('/orders/{id}/reviewed', [OrdersController::class, 'reviewed']);
             $r->post('/orders/{id}/invoices', [OrdersController::class, 'invoice']);
 
             $r->get('/invoices', [InvoicesController::class, 'index']);

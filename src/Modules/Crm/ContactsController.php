@@ -5,13 +5,26 @@ declare(strict_types=1);
 namespace App\Modules\Crm;
 
 use App\Core\CrudController;
+use App\Core\Hooks;
 use App\Core\HttpException;
 use App\Core\Request;
+use DomainException;
 use App\Core\Response;
 use App\Support\Labels;
 
 final class ContactsController extends CrudController
 {
+    /**
+     * Fields the CRM owns on contacts with source = 'crm' (docs/integracao-crm.md §2):
+     * read-only here, written only by the integration.
+     */
+    public const CRM_FIELDS = [
+        'type', 'name', 'document', 'contact_person', 'email', 'phone', 'website',
+        'address', 'city', 'state', 'postal_code', 'country', 'funnel_stage', 'lead_source', 'owner_id',
+    ];
+
+    public const CRM_MANAGED = 'Gerenciado no CRM: altere este dado no CRM.';
+
     protected function table(): string
     {
         return 'contacts';
@@ -43,8 +56,11 @@ final class ContactsController extends CrudController
             ['name' => 'email', 'label' => 'E-mail', 'type' => 'email'],
             ['name' => 'phone', 'label' => 'Telefone', 'type' => 'tel', 'rules' => 'max:40'],
             ['name' => 'website', 'label' => 'Site', 'type' => 'url'],
+            ['name' => 'address', 'label' => 'Endereço', 'rules' => 'max:255'],
             ['name' => 'city', 'label' => 'Cidade', 'rules' => 'max:100'],
             ['name' => 'state', 'label' => 'UF', 'rules' => 'max:2', 'placeholder' => 'SP'],
+            ['name' => 'postal_code', 'label' => 'CEP', 'rules' => 'max:20'],
+            ['name' => 'country', 'label' => 'País', 'rules' => 'max:60'],
             ['name' => 'funnel_stage', 'label' => 'Etapa do funil', 'type' => 'select', 'options' => Labels::options('funnel_stage'),
                 'help' => 'Para leads e clientes.', 'show_if' => 'type:lead,client'],
             ['name' => 'lead_source', 'label' => 'Origem', 'type' => 'select', 'options' => Labels::options('lead_source'), 'show_if' => 'type:lead,client,partner'],
@@ -60,6 +76,7 @@ final class ContactsController extends CrudController
         return [
             'name' => ['Nome', 'link'],
             'type' => ['Tipo', 'badge:contact_type'],
+            'source' => ['Origem', 'badge:contact_source'],
             'funnel_stage' => ['Etapa', 'badge:funnel_stage'],
             'contact_person' => ['Contato'],
             'email' => ['E-mail'],
@@ -102,8 +119,67 @@ final class ContactsController extends CrudController
         return '/crm/contacts/' . $id;
     }
 
+    protected function lockedFields(array $row): array
+    {
+        return ($row['source'] ?? null) === 'crm' ? self::CRM_FIELDS : [];
+    }
+
+    protected function lockedMessage(): string
+    {
+        return self::CRM_MANAGED;
+    }
+
+    protected function formNotice(array $row): ?string
+    {
+        if (($row['source'] ?? null) !== 'crm') {
+            return null;
+        }
+        return 'Este contato é gerenciado no CRM. Os dados cadastrais vêm de lá e ficam bloqueados aqui; '
+            . 'você pode editar nome fantasia, valor potencial e observações.'
+            . ($row['archived_at'] ? ' Ele foi excluído no CRM e está arquivado.' : '');
+    }
+
+    protected function resolvedFields(?array $row = null): array
+    {
+        return array_map(static function (array $field): array {
+            if ($field['locked']) {
+                $field['locked_help'] = 'Gerenciado no CRM.';
+            }
+            return $field;
+        }, parent::resolvedFields($row));
+    }
+
+    /** Archived contacts (deleted in the CRM) stay out of the list unless ?archived=1. */
+    protected function listScope(Request $request): ?string
+    {
+        return $request->str('archived') === '1' ? 't.archived_at IS NOT NULL' : 't.archived_at IS NULL';
+    }
+
+    protected function listToggles(Request $request): array
+    {
+        return ['archived' => ['Ver arquivados', $request->str('archived') === '1']];
+    }
+
+    protected function deleteBlocker(array $row): ?string
+    {
+        return ($row['source'] ?? null) === 'crm'
+            ? 'Este contato é gerenciado no CRM. Exclua no CRM: aqui ele será arquivado, preservando pedidos e faturas.'
+            : null;
+    }
+
     protected function beforeSave(array $data, ?array $existing, Request $request): array
     {
+        // With the CRM integration on, leads and clients are born in the CRM (§2). The integration module
+        // answers through this hook; suppliers and partners stay free.
+        $becomesSales = in_array($data['type'], ['lead', 'client'], true)
+            && ($existing === null || !in_array($existing['type'], ['lead', 'client'], true));
+        if ($becomesSales) {
+            try {
+                Hooks::fire('crm.contact.creating', $this->db, $data);
+            } catch (DomainException $e) {
+                $this->fail(['type' => $e->getMessage()], $existing ? "/crm/contacts/{$existing['id']}/edit" : '/crm/contacts/create', $e->getMessage());
+            }
+        }
         if (!in_array($data['type'], ['lead', 'client'], true)) {
             $data['funnel_stage'] = null;
             $data['expected_value'] = null;
@@ -188,6 +264,9 @@ final class ContactsController extends CrudController
         if (!array_key_exists($stage, Labels::GROUPS['funnel_stage']) || !in_array($contact['type'], ['lead', 'client'], true)) {
             return $this->redirect('/crm/pipeline', 'Etapa inválida.', 'danger');
         }
+        if (($contact['source'] ?? null) === 'crm') {
+            return $this->redirect($request->str('back') === 'contact' ? "/crm/contacts/$id" : '/crm/pipeline', 'A etapa do funil deste contato é gerenciada no CRM: altere no CRM.', 'danger');
+        }
         $update = ['funnel_stage' => $stage, 'updated_at' => $this->now()];
         if ($stage === 'won') {
             $update['type'] = 'client';
@@ -200,9 +279,9 @@ final class ContactsController extends CrudController
     public function pipeline(Request $request): Response
     {
         $rows = $this->db->all(
-            "SELECT c.id, c.name, c.trade_name, c.type, c.funnel_stage, c.expected_value, c.updated_at, u.name AS owner_name
+            "SELECT c.id, c.name, c.trade_name, c.type, c.funnel_stage, c.expected_value, c.source, c.updated_at, u.name AS owner_name
              FROM contacts c LEFT JOIN users u ON u.id = c.owner_id
-             WHERE c.type IN ('lead', 'client') AND c.funnel_stage IS NOT NULL
+             WHERE c.type IN ('lead', 'client') AND c.funnel_stage IS NOT NULL AND c.archived_at IS NULL
              ORDER BY c.updated_at DESC"
         );
         $columns = [];

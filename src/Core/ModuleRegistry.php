@@ -115,6 +115,20 @@ final class ModuleRegistry
         $this->state = null;
     }
 
+    /** Registers every module's hook listeners; each runs only while its module is enabled. */
+    public function registerListeners(): void
+    {
+        foreach ($this->modules as $key => $module) {
+            foreach ($module->listeners() as $hook => $listener) {
+                Hooks::listen($hook, function (mixed ...$args) use ($key, $listener): void {
+                    if ($this->enabled($key)) {
+                        $listener(...$args);
+                    }
+                });
+            }
+        }
+    }
+
     public function registerRoutes(Router $router): void
     {
         foreach ($this->modules as $module) {

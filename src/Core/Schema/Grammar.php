@@ -41,13 +41,57 @@ final class Grammar
             $sql .= ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci';
         }
 
-        $statements = [$sql];
+        return [$sql, ...$this->indexStatements($table)];
+    }
+
+    /**
+     * ALTER TABLE ... ADD COLUMN for each new column, then its indexes.
+     * Portable on the three drivers only for columns that are nullable or have a default,
+     * without UNIQUE or a foreign key (SQLite cannot add those to an existing table).
+     *
+     * @return list<string>
+     */
+    public function addColumns(Blueprint $table): array
+    {
+        $statements = [];
+        foreach ($table->columns as $column) {
+            if ($column->type === 'id' || $column->foreign !== null || $column->unique) {
+                throw new InvalidArgumentException("Column [{$column->name}] cannot be added to an existing table portably (id, foreign key or unique). Use an index instead.");
+            }
+            if (!$column->nullable && !$column->hasDefault) {
+                throw new InvalidArgumentException("Column [{$column->name}] added to an existing table must be nullable or have a default.");
+            }
+            $statements[] = "ALTER TABLE {$table->table} ADD COLUMN " . $this->columnDefinition($column);
+        }
+        return [...$statements, ...$this->indexStatements($table)];
+    }
+
+    public function dropColumn(string $table, string $column): string
+    {
+        return "ALTER TABLE $table DROP COLUMN $column";
+    }
+
+    /** @param list<string> $columns */
+    public function dropIndex(string $table, array $columns, bool $unique = false): string
+    {
+        $name = $this->indexName($table, $columns, $unique);
+        return $this->driver === 'mysql' ? "DROP INDEX $name ON $table" : "DROP INDEX IF EXISTS $name";
+    }
+
+    public function drop(string $table): string
+    {
+        return $this->driver === 'pgsql' ? "DROP TABLE IF EXISTS $table CASCADE" : "DROP TABLE IF EXISTS $table";
+    }
+
+    /** @return list<string> */
+    private function indexStatements(Blueprint $table): array
+    {
+        $statements = [];
         foreach ($table->indexes as $index) {
-            $name = ($index['unique'] ? 'uq_' : 'idx_') . $table->table . '_' . implode('_', $index['columns']);
             $statements[] = sprintf(
                 'CREATE %sINDEX %s ON %s (%s)',
                 $index['unique'] ? 'UNIQUE ' : '',
-                $name,
+                $this->indexName($table->table, $index['columns'], $index['unique']),
                 $table->table,
                 implode(', ', $index['columns'])
             );
@@ -55,9 +99,10 @@ final class Grammar
         return $statements;
     }
 
-    public function drop(string $table): string
+    /** @param list<string> $columns */
+    private function indexName(string $table, array $columns, bool $unique): string
     {
-        return $this->driver === 'pgsql' ? "DROP TABLE IF EXISTS $table CASCADE" : "DROP TABLE IF EXISTS $table";
+        return ($unique ? 'uq_' : 'idx_') . $table . '_' . implode('_', $columns);
     }
 
     private function columnDefinition(Column $column): string

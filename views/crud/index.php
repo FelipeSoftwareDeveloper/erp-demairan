@@ -32,8 +32,14 @@
             <?php endforeach; ?>
         </select>
     <?php endforeach; ?>
+    <?php foreach ($toggles ?? [] as $key => [$label, $on]): ?>
+        <label class="check">
+            <input type="checkbox" name="<?= e($key) ?>" value="1"<?= checked($on) ?> data-autosubmit>
+            <span><?= e($label) ?></span>
+        </label>
+    <?php endforeach; ?>
     <button class="btn btn-secondary" type="submit">Filtrar</button>
-    <?php if ($search !== '' || $activeFilters): ?>
+    <?php if ($search !== '' || $activeFilters || array_filter(array_column($toggles ?? [], 1))): ?>
         <a class="btn btn-ghost" href="<?= e($basePath) ?>">Limpar</a>
     <?php endif; ?>
 </form>

@@ -16,6 +16,9 @@ final class Labels
             'manager' => ['Gestor', 'success'],
             'employee' => ['Colaborador', 'neutral'],
         ],
+        'contact_source' => [
+            'crm' => ['Gerenciado no CRM', 'info'],
+        ],
         'contact_type' => [
             'lead' => ['Lead', 'warning'],
             'client' => ['Cliente', 'success'],

@@ -28,6 +28,16 @@ abstract class Module
         return [];
     }
 
+    /**
+     * Listeners for Core\Hooks, hook name => callable. They only run while this module is enabled.
+     *
+     * @return array<string, callable>
+     */
+    public function listeners(): array
+    {
+        return [];
+    }
+
     /** Core modules are always on. */
     public function isCore(): bool
     {

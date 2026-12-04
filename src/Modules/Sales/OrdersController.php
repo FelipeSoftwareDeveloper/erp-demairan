@@ -26,6 +26,10 @@ final class OrdersController extends Controller
             $where[] = 'o.status = ?';
             $params[] = $status;
         }
+        $review = $request->str('review') === '1';
+        if ($review) {
+            $where[] = 'o.review_required = 1';
+        }
         $sql = "SELECT o.*, c.name AS contact_name,
                        (SELECT COALESCE(SUM(i.amount), 0) FROM invoices i WHERE i.order_id = o.id AND i.status <> 'cancelled') AS invoiced
                 FROM orders o JOIN contacts c ON c.id = o.contact_id"
@@ -36,7 +40,18 @@ final class OrdersController extends Controller
             'page' => $this->db->paginate($sql, $params, 'o.id DESC', max(1, $request->int('page', 1))),
             'q' => $q,
             'status' => $status,
+            'review' => $review,
         ]);
+    }
+
+    /** Clears the review flag (orders from the CRM with price, total or stock differences, or reopened deals). */
+    public function reviewed(Request $request, int $id): Response
+    {
+        $this->authorize('manage');
+        $order = $this->findOrFail('orders', $id);
+        $note = trim((string) $order['review_notes'] . "\nRevisado por " . ($this->auth->user()['name'] ?? '—') . ' em ' . date('d/m/Y H:i') . '.');
+        $this->db->update('orders', ['review_required' => 0, 'review_notes' => $note, 'updated_at' => $this->now()], 'id = ?', [$id]);
+        return $this->redirect("/sales/orders/$id", 'Pedido marcado como revisado.');
     }
 
     public function show(Request $request, int $id): Response
@@ -62,25 +77,13 @@ final class OrdersController extends Controller
 
     public function status(Request $request, int $id): Response
     {
-        $order = $this->findOrFail('orders', $id);
+        $this->findOrFail('orders', $id);
         $target = $request->str('status');
-        $allowed = [
-            'open' => ['in_progress', 'cancelled'],
-            'in_progress' => ['delivered', 'cancelled', 'open'],
-            'delivered' => ['in_progress'],
-            'cancelled' => ['open'],
-        ];
-        if (!in_array($target, $allowed[$order['status']] ?? [], true)) {
-            return $this->redirect("/sales/orders/$id", 'Esta mudança de status não é permitida.', 'danger');
+        try {
+            (new SalesService($this->db))->changeOrderStatus($id, $target);
+        } catch (RuntimeException $e) {
+            return $this->redirect("/sales/orders/$id", $e->getMessage(), 'danger');
         }
-        if ($target === 'cancelled') {
-            $paid = (float) $this->db->value("SELECT COALESCE(SUM(paid_amount), 0) FROM invoices WHERE order_id = ? AND status <> 'cancelled'", [$id]);
-            if ($paid > 0) {
-                return $this->redirect("/sales/orders/$id", 'Há pagamentos recebidos neste pedido. Estorne-os antes de cancelar.', 'danger');
-            }
-            $this->db->update('invoices', ['status' => 'cancelled', 'updated_at' => $this->now()], "order_id = ? AND status <> 'paid'", [$id]);
-        }
-        $this->db->update('orders', ['status' => $target, 'updated_at' => $this->now()], 'id = ?', [$id]);
         return $this->redirect("/sales/orders/$id", 'Pedido marcado como ' . mb_strtolower(Labels::label('order_status', $target)) . '.');
     }
 

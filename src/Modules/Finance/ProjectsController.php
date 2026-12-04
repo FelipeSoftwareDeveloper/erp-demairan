@@ -35,7 +35,7 @@ final class ProjectsController extends CrudController
         return [
             ['name' => 'code', 'label' => 'Código', 'required' => true, 'rules' => 'max:30', 'placeholder' => 'PRJ-ABC'],
             ['name' => 'name', 'label' => 'Nome', 'required' => true, 'rules' => 'max:150'],
-            ['name' => 'client_id', 'label' => 'Cliente', 'type' => 'select', 'options' => fn () => $this->db->pairs("SELECT id, name FROM contacts WHERE type IN ('client', 'lead') ORDER BY name"),
+            ['name' => 'client_id', 'label' => 'Cliente', 'type' => 'select', 'options' => fn () => $this->db->pairs("SELECT id, name FROM contacts WHERE type IN ('client', 'lead') AND archived_at IS NULL ORDER BY name"),
                 'help' => 'Deixe vazio para produtos próprios ou projetos internos.'],
             ['name' => 'product_id', 'label' => 'Produto', 'type' => 'select', 'options' => fn () => $this->db->pairs("SELECT id, name FROM products WHERE type <> 'item' ORDER BY name")],
             ['name' => 'status', 'label' => 'Status', 'type' => 'select', 'required' => true, 'options' => Labels::options('project_status'), 'default' => 'active'],

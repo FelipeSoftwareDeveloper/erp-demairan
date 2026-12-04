@@ -17,6 +17,7 @@ PHP 8.1+ puro (sem framework e sem dependências do Composer), PDO com MySQL ou 
 | `calendar` | Agenda compartilhada | Reuniões, entregas, janelas de deploy, marcos, ausências aprovadas e vencimentos de faturas. |
 | `mcp` | Conexões com IA | Conecta o Claude (Desktop, claude.ai, Claude Code) via MCP + OAuth 2.1. Ele age como o usuário que autorizou, com as mesmas permissões, sem alterar senha nem dados pessoais. |
 | `admin` | Administração (essencial) | Usuários, papéis e liga/desliga de módulos. |
+| `integration` | Integração com o CRM | Troca dados com o CRM Demairan por API assinada (veja abaixo). Depende de `crm`, `sales` e `catalog`. |
 
 ### Ligar e desligar módulos
 
@@ -111,6 +112,73 @@ Detalhes do protocolo:
 - Access token de 1 h e refresh token de 30 dias com rotação (o anterior deixa de valer); revogação em `/oauth/revoke` (RFC 7009). Tokens e códigos ficam só como hash SHA-256.
 - Transporte Streamable HTTP com respostas JSON (versões 2025-11-25, 2025-06-18 e 2025-03-26); sem sessão nem cookie nos endpoints de máquina.
 
+## Integração com o CRM Demairan
+
+O ERP e o CRM conversam só por HTTP assinado; nenhum acessa o banco do outro. O contrato completo está em [docs/integracao-crm.md](docs/integracao-crm.md).
+
+| Sentido | O quê |
+| --- | --- |
+| CRM → ERP | Contas viram clientes (gerenciados no CRM, com campos só de leitura aqui), leads (opcional), negócio ganho vira proposta aprovada e pedido, negócio reaberto cancela o pedido ou o marca para revisão. Conta excluída no CRM é arquivada aqui, nunca apagada. |
+| ERP → CRM | Catálogo (preço, saldo, ativo), pedidos, faturas e pagamentos dos clientes vinculados, e o retorno de cada negócio ganho (`deal.accepted` / `deal.rejected`). Custos, margens e folha nunca saem do ERP. |
+
+Com a integração ligada, leads e clientes são cadastrados no CRM; fornecedores e parceiros continuam no ERP.
+
+### Conectar
+
+1. Gere o `APP_KEY` (cifra os segredos guardados no banco) e cole no `.env`: `php erp key:generate`. Rode `php erp migrate`.
+2. No ERP, **Integração com o CRM** (menu do módulo, só administradores):
+   - em **Chaves → CRM → ERP**, clique em **Gerar chave**. O segredo aparece uma vez só: copie `key_id` e segredo para a tela de integração do CRM;
+   - no CRM, gere a chave ERP → CRM e cole `key_id` e segredo em **Chaves → ERP → CRM**;
+   - em **Configuração**, informe a URL do CRM (só `https://`), marque **Integração ligada** e, se quiser, **Receber leads do CRM**. Salve.
+3. Clique em **Testar conexão**: confere credencial, moeda (BRL), relógio (diferença máxima de 300 s) e versão do contrato.
+4. Configure o cron (abaixo). Em seguida, **Sincronizar catálogo agora** e **Sincronizar clientes agora** fazem a carga inicial.
+
+Se o CRM estiver na HostGator e as chamadas voltarem HTTP 409 (proteção anti-bot), cole o cookie dela (`nome=valor`) em **Cookie anti-bot da hospedagem**. Ele fica cifrado e não é exibido de novo.
+
+Trocar chave sem parar: gere a nova (cabem duas ativas por sentido), cadastre do outro lado e revogue a antiga.
+
+### Cron (cPanel)
+
+Os eventos para o CRM ficam numa fila no banco, gravada na mesma transação da mudança, e saem pelo comando `php erp integration:work`. No cPanel, **Cron Jobs**, a cada minuto:
+
+```text
+* * * * * cd ~/erp.demairan.com.br && /opt/cpanel/ea-php84/root/usr/bin/php erp integration:work > /dev/null 2>&1
+```
+
+Cada execução: marca faturas vencidas, reaplica eventos recebidos que falharam, envia a fila (novas tentativas em 1 min, 5 min, 15 min, 1 h, 3 h, 6 h, 12 h e 24 h; depois disso o evento fica em **Falhas** com o botão **Reenviar**; respostas 400/401/403/404/422 vão direto para Falhas), reconcilia as contas do CRM a cada hora e por completo uma vez por noite, e limpa nonces vencidos e registros com mais de 30 dias. Um `flock` em `storage/integration.lock` impede duas execuções ao mesmo tempo. A tela mostra a última execução e avisa quando o cron parece parado.
+
+### Revisão e falhas
+
+- **Revisão de vínculos**: quando uma conta do CRM bate com mais de um contato do ERP (mesmo CNPJ/CPF ou e-mail), nada é fundido sozinho. Escolha o contato certo ou **Criar novo contato**.
+- **Pedidos para revisar**: negócios ganhos com preço diferente do catálogo, total que não confere ou estoque insuficiente viram pedido com o selo **Revisar** (filtro **Só para revisar** em Pedidos). O mesmo vale para negócio reaberto com fatura emitida. Depois de conferir, **Marcar como revisado**.
+- **Falhas**: eventos que o CRM recusou ou que esgotaram as tentativas, com **Reenviar**, e eventos recebidos que falharam, com **Reprocessar**.
+- **Últimas requisições**: rota, status HTTP e tempo de cada chamada, sem segredos, assinaturas nem corpos.
+- Contatos arquivados (excluídos no CRM) saem das listas, do funil e dos seletores; em Contatos, marque **Ver arquivados**.
+
+Desligar a integração (desmarcar **Integração ligada**) para a fila e o envio, e a API `/api/integration/v1` passa a responder 503.
+
+### Teste local com o CRM em Docker
+
+Com o CRM em `http://localhost:8080` num contêiner, o contêiner não alcança `127.0.0.1` da sua máquina. Suba o ERP ouvindo em todas as interfaces e use `APP_ENV=local` (só assim `http://` é aceito, e apenas para `localhost`, `127.0.0.1` e `host.docker.internal`):
+
+```powershell
+php -d extension=pdo_sqlite -S 0.0.0.0:8000 -t public public/index.php
+```
+
+No CRM, a URL do ERP é `http://host.docker.internal:8000`; no ERP, a URL do CRM é `http://localhost:8080`. Rode o cron à mão:
+
+```powershell
+php -d extension=pdo_sqlite erp integration:work
+```
+
+## Testes
+
+```powershell
+php erp test
+```
+
+Roda a suíte em `tests/` num banco SQLite temporário (criado e migrado a cada execução; não toca no `.env`). `php erp test Worker` roda só as classes cujo nome contém `Worker`. Cobre os vetores de assinatura do contrato, as rejeições do verificador, idempotência, ordem dos eventos, catálogo sem `unit_cost`, contas e leads, negócio ganho, eventos de vendas, fila e reconciliação.
+
 ## Comandos
 
 ```powershell
@@ -124,6 +192,10 @@ php erp migrate
 | `php erp seed` | Carrega os dados de exemplo num banco vazio. |
 | `php erp schema:dump [mysql\|pgsql]` | Gera `database/sql/<driver>/schema.sql` a partir das migrations. |
 | `php erp payroll [AAAA-MM]` | Lança a folha do mês nos custos (também há um botão na Visão financeira). |
+| `php erp user:invite <email> "<nome>" [papel]` | Cria (ou reabre) um usuário e imprime um link de uso único para definir a senha. |
+| `php erp key:generate` | Imprime um novo `APP_KEY` para colar no `.env` (não grava nada). |
+| `php erp integration:work` | Fila, reconciliação e limpeza da integração com o CRM (cron a cada minuto). |
+| `php erp test [filtro]` | Roda os testes num SQLite temporário. |
 
 ## Estrutura
 
@@ -139,7 +211,9 @@ database/
   migrations/      migrations em PHP, compiladas para o dialeto do banco
   seeds/           DemoSeeder (empresa de software de exemplo)
   sql/             schema.sql gerado para MySQL e PostgreSQL
-storage/           banco SQLite de demonstração e uploads privados (comprovantes)
+storage/           banco SQLite de demonstração, uploads privados (comprovantes) e trava do cron da integração
+tests/             suíte de testes sem dependências (php erp test)
+docs/              contrato da integração com o CRM
 erp                linha de comando
 ```
 
@@ -164,6 +238,7 @@ As migrations usam um construtor de schema (`src/Core/Schema`) que gera DDL para
 - **Uploads**: tipo verificado pelo conteúdo (`finfo`), não pela extensão; limite de 5 MB; nome aleatório; arquivos fora de `public/`, servidos só para quem tem acesso.
 - **Erros**: mensagens amigáveis para o usuário; detalhes só com `APP_DEBUG=1` e sempre no log do servidor.
 - Cabeçalhos: `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`.
+- **Integração com o CRM**: toda chamada é assinada com HMAC-SHA256 (chave, horário, nonce de uso único, método, caminho, query e corpo), só por HTTPS, com limite de 1 MB e de 600 requisições por minuto por chave; qualquer falha responde o mesmo erro genérico. Segredos e o cookie anti-bot ficam cifrados (AES-256-GCM com `APP_KEY`); o segredo gerado aparece uma vez só. As chamadas de saída vão apenas para a URL configurada, sem seguir redirecionamentos e com TLS verificado. O registro guarda rota, status e tempo, nunca segredos, assinaturas ou corpos.
 
 ## Design system
 

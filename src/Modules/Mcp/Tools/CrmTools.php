@@ -24,9 +24,10 @@ final class CrmTools
                     $k->filter($where, $params, $a, 'type', 'c.type', 'contact_type');
                     $k->filter($where, $params, $a, 'funnel_stage', 'c.funnel_stage', 'funnel_stage');
                     $k->filter($where, $params, $a, 'owner_id', 'c.owner_id');
+                    $where[] = 'c.archived_at IS NULL';
                     return $k->page(
                         'SELECT c.id, c.type, c.name, c.trade_name, c.document, c.email, c.phone, c.city, c.state, c.funnel_stage,
-                                c.expected_value, c.supplier_category, c.owner_id, u.name AS owner_name, c.updated_at
+                                c.expected_value, c.supplier_category, c.owner_id, u.name AS owner_name, c.source, c.updated_at
                          FROM contacts c LEFT JOIN users u ON u.id = c.owner_id' . K::where($where),
                         $params, 'c.name', $a
                     );
@@ -60,7 +61,7 @@ final class CrmTools
                 function () use ($k) {
                     $rows = $k->db->all(
                         "SELECT c.id, c.name, c.type, c.funnel_stage, c.expected_value, u.name AS owner_name FROM contacts c
-                         LEFT JOIN users u ON u.id = c.owner_id WHERE c.type IN ('lead', 'client') AND c.funnel_stage IS NOT NULL ORDER BY c.updated_at DESC"
+                         LEFT JOIN users u ON u.id = c.owner_id WHERE c.type IN ('lead', 'client') AND c.funnel_stage IS NOT NULL AND c.archived_at IS NULL ORDER BY c.updated_at DESC"
                     );
                     $stages = [];
                     foreach ($rows as $row) {
@@ -73,11 +74,11 @@ final class CrmTools
                     return array_values($stages);
                 }),
 
-            $k->tool('crm_create_contact', 'Cadastrar contato', 'Cadastra cliente, lead, fornecedor ou parceiro.', 'crm',
+            $k->tool('crm_create_contact', 'Cadastrar contato', 'Cadastra cliente, lead, fornecedor ou parceiro. Com a integração com o CRM ligada, leads e clientes só podem ser criados no CRM.', 'crm',
                 $fields, $required,
                 fn (array $a) => $k->bridge('POST', '/crm/contacts', $a, 'contacts'), 'write'),
 
-            $k->tool('crm_update_contact', 'Alterar contato', 'Altera um contato. Envie só os campos que mudam; os demais ficam como estão.', 'crm',
+            $k->tool('crm_update_contact', 'Alterar contato', 'Altera um contato. Envie só os campos que mudam; os demais ficam como estão. Em contatos com source = crm (gerenciados no CRM), os dados cadastrais (tipo, nome, documento, contato, e-mail, telefone, site, endereço, etapa, origem e responsável) só mudam no CRM.', 'crm',
                 ['id' => K::int('Id do contato')] + $fields, ['id'],
                 function (array $a) use ($k) {
                     $id = K::id($a);
@@ -85,7 +86,7 @@ final class CrmTools
                     return $k->bridge('POST', "/crm/contacts/$id", $k->mergeForm(ContactsController::class, $row, $a));
                 }, 'write'),
 
-            $k->tool('crm_delete_contact', 'Excluir contato', 'Exclui um contato sem vínculos (propostas, pedidos, faturas).', 'crm',
+            $k->tool('crm_delete_contact', 'Excluir contato', 'Exclui um contato sem vínculos (propostas, pedidos, faturas). Contatos gerenciados no CRM não são excluídos aqui.', 'crm',
                 ['id' => K::int('Id do contato')], ['id'],
                 fn (array $a) => $k->bridge('POST', '/crm/contacts/' . K::id($a) . '/delete'), 'delete'),
 

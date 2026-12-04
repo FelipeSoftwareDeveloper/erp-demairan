@@ -9,6 +9,7 @@ use App\Core\HttpException;
 use App\Core\Request;
 use App\Core\Response;
 use App\Support\Labels;
+use RuntimeException;
 
 final class InvoicesController extends Controller
 {
@@ -89,22 +90,15 @@ final class InvoicesController extends Controller
             'notes' => 'max:2000',
         ], ['amount' => 'Valor', 'paid_at' => 'Data do pagamento', 'method' => 'Meio', 'reference' => 'Referência', 'notes' => 'Observações'], $back);
 
-        $balance = round((float) $invoice['amount'] - (float) $invoice['paid_amount'], 2);
-        if ((float) $data['amount'] > $balance + 0.001) {
-            $this->fail(['amount' => 'O valor passa do saldo em aberto (' . money($balance) . ').'], $back);
-        }
         if ($data['paid_at'] > date('Y-m-d')) {
             $this->fail(['paid_at' => 'A data do pagamento não pode estar no futuro.'], $back);
         }
 
-        $this->db->transaction(function () use ($id, $data): void {
-            $this->db->insert('payments', $data + [
-                'invoice_id' => $id,
-                'user_id' => $this->auth->id(),
-                'created_at' => $this->now(),
-            ]);
-            $this->service()->refreshInvoice($id);
-        });
+        try {
+            $this->service()->addPayment($id, $data, $this->auth->id());
+        } catch (RuntimeException $e) {
+            $this->fail(['amount' => $e->getMessage()], $back);
+        }
         return $this->redirect($back, 'Pagamento registrado.');
     }
 
@@ -112,21 +106,19 @@ final class InvoicesController extends Controller
     {
         $this->authorize('manage');
         $payment = $this->findOrFail('payments', $id);
-        $this->db->transaction(function () use ($payment): void {
-            $this->db->delete('payments', 'id = ?', [$payment['id']]);
-            $this->service()->refreshInvoice((int) $payment['invoice_id']);
-        });
+        $this->service()->deletePayment((int) $payment['id']);
         return $this->redirect('/sales/invoices/' . $payment['invoice_id'] . '#payments', 'Pagamento estornado.');
     }
 
     public function cancel(Request $request, int $id): Response
     {
         $this->authorize('manage');
-        $invoice = $this->findOrFail('invoices', $id);
-        if ((float) $invoice['paid_amount'] > 0) {
-            return $this->redirect("/sales/invoices/$id", 'Estorne os pagamentos antes de cancelar a fatura.', 'danger');
+        $this->findOrFail('invoices', $id);
+        try {
+            $this->service()->cancelInvoice($id);
+        } catch (RuntimeException $e) {
+            return $this->redirect("/sales/invoices/$id", $e->getMessage(), 'danger');
         }
-        $this->db->update('invoices', ['status' => 'cancelled', 'updated_at' => $this->now()], 'id = ?', [$id]);
         return $this->redirect("/sales/invoices/$id", 'Fatura cancelada.');
     }
 

@@ -17,6 +17,20 @@ $aria = $described ? ' aria-describedby="' . e($described) . '"' : '';
 $aria .= $error ? ' aria-invalid="true"' : '';
 ?>
 <div class="field<?= $span ?><?= $error ? ' has-error' : '' ?>"<?= $showIf ?>>
+<?php if (!empty($field['locked'])):
+    // Read-only: shown as text, never submitted (the server keeps the stored value).
+    $shown = match ($type) {
+        'select' => $field['options'][$value] ?? $value,
+        'checkbox' => $value ? 'Sim' : 'Não',
+        'money' => ($value === null || $value === '') ? '' : number_format((float) $value, 2, ',', '.'),
+        default => $value,
+    };
+    ?>
+    <label for="<?= e($id) ?>"><?= e($field['label']) ?></label>
+    <input class="input" type="text" id="<?= e($id) ?>" value="<?= e($shown === null || $shown === '' ? '—' : $shown) ?>" readonly aria-readonly="true" aria-describedby="<?= e($id) ?>_locked">
+    <span class="help" id="<?= e($id) ?>_locked"><?= e($field['locked_help'] ?? 'Somente leitura.') ?></span>
+</div>
+<?php return; endif; ?>
 <?php if ($type === 'checkbox'): ?>
     <label class="check">
         <input type="hidden" name="<?= e($name) ?>" value="0">

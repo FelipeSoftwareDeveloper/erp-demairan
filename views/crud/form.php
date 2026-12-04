@@ -9,6 +9,10 @@ $action = $row ? $basePath . '/' . $row['id'] : $basePath;
     </div>
 </div>
 
+<?php if (!empty($notice)): ?>
+    <div class="alert alert-info" role="note"><?= icon('info') ?> <span><?= e($notice) ?></span></div>
+<?php endif; ?>
+
 <form method="post" action="<?= e($action) ?>" class="card" novalidate>
     <?= csrf_field() ?>
     <div class="form-grid">

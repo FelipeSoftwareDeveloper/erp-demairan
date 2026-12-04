@@ -26,6 +26,7 @@ final class App
         $this->modules = new ModuleRegistry($this->db, require BASE_PATH . '/config/modules.php', $config['modules_disabled']);
         $this->router = new Router();
         $this->modules->registerRoutes($this->router);
+        $this->modules->registerListeners();
     }
 
     public static function boot(): self
@@ -40,10 +41,21 @@ final class App
 
     public function run(): void
     {
-        $request = Request::fromGlobals();
-        $stateless = (bool) ($this->router->optionsFor($request->path)['stateless'] ?? false);
+        $this->respond(Request::fromGlobals())->send();
+    }
 
-        if ($stateless) {
+    /** Builds the response for a request (run() sends it; tests call this directly). */
+    public function respond(Request $request): Response
+    {
+        $options = $this->router->optionsFor($request->path) ?? [];
+        $stateless = (bool) ($options['stateless'] ?? false);
+
+        if (!empty($options['integration'])) {
+            // Signed server-to-server API (CRM integration): no session, no CORS, JSON errors only.
+            $_SESSION = [];
+            $response = $this->handleJson($request);
+            $response->headers += ['Cache-Control' => 'no-store'];
+        } elseif ($stateless) {
             // Machine-to-machine endpoints (OAuth, MCP): no cookie, no CSRF, CORS allowed.
             $_SESSION = [];
             $response = $request->method === 'OPTIONS' ? new Response('', 204) : $this->handle($request);
@@ -59,7 +71,25 @@ final class App
             $response = $this->handle($request);
         }
         $this->securityHeaders($response);
-        $response->send();
+        return $response;
+    }
+
+    /** Like handle(), but errors become {"error":{"code":...}} instead of an HTML page. */
+    private function handleJson(Request $request): Response
+    {
+        try {
+            return $this->dispatch($request);
+        } catch (HttpException $e) {
+            $code = match ($e->status) {
+                404 => 'not_found',
+                405 => 'method_not_allowed',
+                default => 'error',
+            };
+            return Response::json(['error' => ['code' => $code]], $e->status);
+        } catch (Throwable $e) {
+            error_log((string) $e);
+            return Response::json(['error' => ['code' => 'server_error']], 500);
+        }
     }
 
     /** Public base URL (issuer for OAuth), from APP_URL. */

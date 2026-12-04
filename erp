@@ -11,6 +11,9 @@ declare(strict_types=1);
  *   php erp payroll [YYYY-MM]         book payroll costs for a month
  *   php erp user:invite <email> <name> [admin|manager|employee]
  *                                     create (or reset) a user and print a one-time link to set the password
+ *   php erp key:generate              print a new APP_KEY value (paste it into .env; it is not written for you)
+ *   php erp test [filter]             run the test suite on a throwaway SQLite database
+ *   php erp integration:work          CRM integration: deliver events, retry, reconcile, clean up (cron, every minute)
  *
  * With APP_ENV=production, migrate:fresh and seed refuse to run (they wipe data or add demo users).
  */
@@ -108,8 +111,55 @@ try {
             echo "$url/password/setup?token=$token" . PHP_EOL;
             break;
 
+        case 'key:generate':
+            echo 'APP_KEY=' . App\Core\Crypto::generateKey() . PHP_EOL;
+            break;
+
+        case 'integration:work':
+            $config = require BASE_PATH . '/config/app.php';
+            $modules = require BASE_PATH . '/config/modules.php';
+            $db = new Database($config['database']);
+            $registry = new App\Core\ModuleRegistry($db, $modules, $config['modules_disabled'] ?? []);
+            if (!$registry->enabled('integration')) {
+                echo 'Integration module is off (MODULES_DISABLED).' . PHP_EOL;
+                break;
+            }
+            $registry->registerListeners(); // stock and sales changes made here also reach the outbox
+            // One run at a time: a slow CRM must not make cron runs pile up.
+            $dir = BASE_PATH . '/storage';
+            if (!is_dir($dir)) {
+                mkdir($dir, 0775, true);
+            }
+            $lock = fopen("$dir/integration.lock", 'c');
+            if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+                echo 'Another integration:work is running.' . PHP_EOL;
+                break;
+            }
+            try {
+                $summary = (new App\Modules\Integration\Worker(
+                    $db,
+                    static fn () => App\Modules\Integration\CrmConnection::client($db, $config),
+                ))->run();
+            } finally {
+                flock($lock, LOCK_UN);
+                fclose($lock);
+            }
+            foreach ($summary as $key => $value) {
+                echo "$key: " . (is_array($value) ? json_encode($value) : $value) . PHP_EOL;
+            }
+            break;
+
+        case 'test':
+            // Runs in a child process so the suite gets its own environment (SQLite, APP_ENV=testing).
+            $cmd = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(BASE_PATH . '/tests/run.php');
+            foreach ($args as $arg) {
+                $cmd .= ' ' . escapeshellarg($arg);
+            }
+            passthru($cmd, $code);
+            exit($code);
+
         default:
-            echo 'Commands: migrate, migrate:fresh [--seed], seed, schema:dump [mysql|pgsql], payroll [YYYY-MM], user:invite <email> <name> [role]' . PHP_EOL;
+            echo 'Commands: migrate, migrate:fresh [--seed], seed, schema:dump [mysql|pgsql], payroll [YYYY-MM], user:invite <email> <name> [role], key:generate, test [filter], integration:work' . PHP_EOL;
     }
 } catch (Throwable $e) {
     fwrite(STDERR, 'Error: ' . $e->getMessage() . PHP_EOL);

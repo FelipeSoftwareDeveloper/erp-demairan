@@ -41,7 +41,7 @@ final class CostsController extends CrudController
             ['name' => 'incurred_on', 'label' => 'Competência', 'type' => 'date', 'required' => true, 'default' => date('Y-m-d')],
             ['name' => 'project_id', 'label' => 'Projeto / centro de custo', 'type' => 'select', 'options' => fn () => $this->projectOptions(false)],
             ['name' => 'product_id', 'label' => 'Produto', 'type' => 'select', 'options' => fn () => $this->db->pairs("SELECT id, name FROM products WHERE type <> 'item' ORDER BY name")],
-            ['name' => 'client_id', 'label' => 'Cliente', 'type' => 'select', 'options' => fn () => $this->db->pairs("SELECT id, name FROM contacts WHERE type = 'client' ORDER BY name")],
+            ['name' => 'client_id', 'label' => 'Cliente', 'type' => 'select', 'options' => fn () => $this->db->pairs("SELECT id, name FROM contacts WHERE type = 'client' AND archived_at IS NULL ORDER BY name")],
             ['name' => 'supplier_id', 'label' => 'Fornecedor', 'type' => 'select', 'options' => fn () => $this->db->pairs("SELECT id, name FROM contacts WHERE type IN ('supplier', 'partner') ORDER BY name")],
             ['name' => 'reference', 'label' => 'Documento / referência', 'rules' => 'max:100', 'placeholder' => 'NF, fatura do fornecedor…'],
             ['name' => 'recurring', 'label' => 'Custo recorrente (todo mês)', 'type' => 'checkbox'],

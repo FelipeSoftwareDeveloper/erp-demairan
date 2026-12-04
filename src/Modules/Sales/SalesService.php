@@ -5,10 +5,17 @@ declare(strict_types=1);
 namespace App\Modules\Sales;
 
 use App\Core\Database;
+use App\Core\Hooks;
 use App\Support\Labels;
 use RuntimeException;
 
-/** Business rules for proposals, orders, invoices and payments. */
+/**
+ * Business rules for proposals, orders, invoices and payments. Every change runs in a transaction
+ * and fires a hook inside it (listeners, such as the CRM integration, write in the same transaction):
+ *  - sales.order.changed   (Database $db, int $orderId)       order created, status changed
+ *  - sales.invoice.changed (Database $db, int $invoiceId)     invoice created, paid, partial, overdue or cancelled
+ *  - sales.payment.changed (Database $db, array $payment, bool $reversed)  payment recorded or deleted (reversal)
+ */
 final class SalesService
 {
     public function __construct(private readonly Database $db)
@@ -139,8 +146,47 @@ final class SalesService
             }
 
             $db->update('proposals', ['status' => 'converted', 'updated_at' => $now], 'id = ?', [$proposalId]);
-            $db->update('contacts', ['type' => 'client', 'funnel_stage' => 'won', 'updated_at' => $now], "id = ? AND type IN ('lead', 'client')", [$proposal['contact_id']]);
+            // Contacts managed by the CRM get their type and stage from the CRM, not from here.
+            $db->update('contacts', ['type' => 'client', 'funnel_stage' => 'won', 'updated_at' => $now], "id = ? AND type IN ('lead', 'client') AND (source IS NULL OR source <> 'crm')", [$proposal['contact_id']]);
+            Hooks::fire('sales.order.changed', $db, $orderId);
             return $orderId;
+        });
+    }
+
+    /** Allowed order status changes: from => list of targets. */
+    public const ORDER_TRANSITIONS = [
+        'open' => ['in_progress', 'cancelled'],
+        'in_progress' => ['delivered', 'cancelled', 'open'],
+        'delivered' => ['in_progress'],
+        'cancelled' => ['open'],
+    ];
+
+    /**
+     * Changes an order status. Cancelling needs no payment received and cancels its unpaid invoices.
+     *
+     * @throws RuntimeException with a message for the user when the change is not allowed
+     */
+    public function changeOrderStatus(int $orderId, string $target): void
+    {
+        $this->db->transaction(function (Database $db) use ($orderId, $target): void {
+            $order = $db->find('orders', $orderId) ?? throw new RuntimeException('Pedido não encontrado.');
+            if (!in_array($target, self::ORDER_TRANSITIONS[$order['status']] ?? [], true)) {
+                throw new RuntimeException('Esta mudança de status não é permitida.');
+            }
+            $now = date('Y-m-d H:i:s');
+            if ($target === 'cancelled') {
+                $paid = (float) $db->value("SELECT COALESCE(SUM(paid_amount), 0) FROM invoices WHERE order_id = ? AND status <> 'cancelled'", [$orderId]);
+                if ($paid > 0) {
+                    throw new RuntimeException('Há pagamentos recebidos neste pedido. Estorne-os antes de cancelar.');
+                }
+                $open = $db->all("SELECT id FROM invoices WHERE order_id = ? AND status NOT IN ('paid', 'cancelled')", [$orderId]);
+                foreach ($open as $invoice) {
+                    $db->update('invoices', ['status' => 'cancelled', 'updated_at' => $now], 'id = ?', [$invoice['id']]);
+                    Hooks::fire('sales.invoice.changed', $db, (int) $invoice['id']);
+                }
+            }
+            $db->update('orders', ['status' => $target, 'updated_at' => $now], 'id = ?', [$orderId]);
+            Hooks::fire('sales.order.changed', $db, $orderId);
         });
     }
 
@@ -178,13 +224,16 @@ final class SalesService
                 'updated_at' => $now,
             ]);
             $db->update('invoices', ['number' => $this->number('FAT', $id, $data['issue_date'])], 'id = ?', [$id]);
-            $this->refreshInvoice($id);
+            $this->refreshInvoice($id, created: true);
             return $id;
         });
     }
 
-    /** Recomputes paid amount and status from the payments. */
-    public function refreshInvoice(int $invoiceId): void
+    /**
+     * Recomputes paid amount and status from the payments. Writes (and fires the hook) only when
+     * something changed, so calling it on every invoice view stays free.
+     */
+    public function refreshInvoice(int $invoiceId, bool $created = false): void
     {
         $invoice = $this->db->find('invoices', $invoiceId);
         if ($invoice === null || $invoice['status'] === 'cancelled') {
@@ -199,19 +248,99 @@ final class SalesService
             $paid > 0 => 'partial',
             default => 'pending',
         };
+        $paidText = number_format($paid, 2, '.', '');
+        $changed = $status !== $invoice['status'] || abs($paid - (float) $invoice['paid_amount']) > 0.001;
+        if (!$changed && !$created) {
+            return;
+        }
         $this->db->update('invoices', [
-            'paid_amount' => number_format($paid, 2, '.', ''),
+            'paid_amount' => $paidText,
             'status' => $status,
             'updated_at' => date('Y-m-d H:i:s'),
         ], 'id = ?', [$invoiceId]);
+        Hooks::fire('sales.invoice.changed', $this->db, $invoiceId);
     }
 
-    /** Flags open invoices past their due date. Cheap enough to run on every list/dashboard view. */
+    /**
+     * Records a payment and updates the invoice.
+     *
+     * @param array{amount: string, paid_at: string, method: string, reference?: ?string, notes?: ?string} $data
+     * @throws RuntimeException when the invoice takes no payment or the amount passes the open balance
+     */
+    public function addPayment(int $invoiceId, array $data, ?int $userId): int
+    {
+        return $this->db->transaction(function (Database $db) use ($invoiceId, $data, $userId): int {
+            $invoice = $db->find('invoices', $invoiceId) ?? throw new RuntimeException('Fatura não encontrada.');
+            if (in_array($invoice['status'], ['paid', 'cancelled'], true)) {
+                throw new RuntimeException('Esta fatura não aceita novos pagamentos.');
+            }
+            $balance = round((float) $invoice['amount'] - (float) $invoice['paid_amount'], 2);
+            if ((float) $data['amount'] > $balance + 0.001) {
+                throw new RuntimeException('O valor passa do saldo em aberto (' . money($balance) . ').');
+            }
+            $id = $db->insert('payments', [
+                'invoice_id' => $invoiceId,
+                'amount' => $data['amount'],
+                'paid_at' => $data['paid_at'],
+                'method' => $data['method'],
+                'reference' => $data['reference'] ?? null,
+                'notes' => $data['notes'] ?? null,
+                'user_id' => $userId,
+                'created_at' => date('Y-m-d H:i:s'),
+            ]);
+            Hooks::fire('sales.payment.changed', $db, $db->find('payments', $id), false);
+            $this->refreshInvoice($invoiceId);
+            return $id;
+        });
+    }
+
+    /** Reverses a payment: deletes it and updates the invoice. Returns the invoice id. */
+    public function deletePayment(int $paymentId): int
+    {
+        return $this->db->transaction(function (Database $db) use ($paymentId): int {
+            $payment = $db->find('payments', $paymentId) ?? throw new RuntimeException('Pagamento não encontrado.');
+            $db->delete('payments', 'id = ?', [$paymentId]);
+            Hooks::fire('sales.payment.changed', $db, $payment, true);
+            $this->refreshInvoice((int) $payment['invoice_id']);
+            return (int) $payment['invoice_id'];
+        });
+    }
+
+    /** @throws RuntimeException when the invoice has payments (reverse them first) */
+    public function cancelInvoice(int $invoiceId): void
+    {
+        $this->db->transaction(function (Database $db) use ($invoiceId): void {
+            $invoice = $db->find('invoices', $invoiceId) ?? throw new RuntimeException('Fatura não encontrada.');
+            if ($invoice['status'] === 'cancelled') {
+                return;
+            }
+            if ((float) $invoice['paid_amount'] > 0) {
+                throw new RuntimeException('Estorne os pagamentos antes de cancelar a fatura.');
+            }
+            $db->update('invoices', ['status' => 'cancelled', 'updated_at' => date('Y-m-d H:i:s')], 'id = ?', [$invoiceId]);
+            Hooks::fire('sales.invoice.changed', $db, $invoiceId);
+        });
+    }
+
+    /**
+     * Flags open invoices past their due date, one by one so each change fires its hook.
+     * Cheap when nothing is late: one indexed SELECT. Runs on list/dashboard views and in the worker.
+     */
     public function refreshOverdue(): void
     {
-        $this->db->run(
-            "UPDATE invoices SET status = 'overdue' WHERE status IN ('pending', 'partial') AND due_date < ?",
+        $late = $this->db->all(
+            "SELECT id FROM invoices WHERE status IN ('pending', 'partial') AND due_date < ?",
             [date('Y-m-d')]
         );
+        if ($late === []) {
+            return;
+        }
+        $this->db->transaction(function (Database $db) use ($late): void {
+            $now = date('Y-m-d H:i:s');
+            foreach ($late as $invoice) {
+                $db->update('invoices', ['status' => 'overdue', 'updated_at' => $now], "id = ? AND status IN ('pending', 'partial')", [$invoice['id']]);
+                Hooks::fire('sales.invoice.changed', $db, (int) $invoice['id']);
+            }
+        });
     }
 }
