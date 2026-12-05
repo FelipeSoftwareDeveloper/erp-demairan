@@ -31,7 +31,7 @@ use App\Support\Labels;
         <div class="empty"><strong>Nenhum pagamento</strong>Registre pagamentos na página de cada fatura.</div>
     <?php else: ?>
         <div class="table-wrap">
-            <table class="table">
+            <table class="table table-stack">
                 <thead><tr><th>Data</th><th>Cliente</th><th>Fatura</th><th>Meio</th><th>Referência</th><th class="right">Valor</th></tr></thead>
                 <tbody>
                 <?php foreach ($page['rows'] as $p): ?>

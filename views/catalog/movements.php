@@ -27,7 +27,7 @@ use App\Support\Labels;
                 <div class="empty"><strong>Nenhuma movimentação</strong>Registre entradas e saídas na página de cada item.</div>
             <?php else: ?>
                 <div class="table-wrap">
-                    <table class="table">
+                    <table class="table table-stack">
                         <thead><tr><th>Data</th><th>Item</th><th>Tipo</th><th>Motivo</th><th class="right">Qtd.</th><th class="right">Saldo</th></tr></thead>
                         <tbody>
                         <?php foreach ($page['rows'] as $m): ?>

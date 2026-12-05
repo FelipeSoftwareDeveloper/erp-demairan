@@ -189,8 +189,8 @@ final class App
             'X-Frame-Options' => 'DENY',
             'Referrer-Policy' => 'same-origin',
             'Permissions-Policy' => 'camera=(), microphone=(), geolocation=()',
-            'Content-Security-Policy' => "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; "
-                . "font-src https://fonts.gstatic.com; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
+            'Content-Security-Policy' => "default-src 'self'; script-src 'self'; style-src 'self'; "
+                . "font-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'self'",
         ];
     }
 }

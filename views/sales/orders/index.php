@@ -35,7 +35,7 @@ use App\Support\Labels;
         <div class="empty"><strong>Nenhum pedido</strong>Aprove uma proposta e converta em pedido.</div>
     <?php else: ?>
         <div class="table-wrap">
-            <table class="table">
+            <table class="table table-stack">
                 <thead><tr><th>Pedido</th><th>Cliente</th><th>Status</th><th>Data</th><th>Faturado</th><th class="right">Total</th></tr></thead>
                 <tbody>
                 <?php foreach ($page['rows'] as $o):

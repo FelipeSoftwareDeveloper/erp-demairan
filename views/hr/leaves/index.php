@@ -46,7 +46,7 @@ $me = (int) auth_user()['id'];
         <div class="empty"><strong>Nenhuma solicitação</strong>Peça férias, folgas ou registre um atestado.</div>
     <?php else: ?>
         <div class="table-wrap">
-            <table class="table">
+            <table class="table table-stack">
                 <thead><tr><th>Colaborador</th><th>Tipo</th><th>Período</th><th class="right">Dias úteis</th><th>Status</th><th class="right">Ações</th></tr></thead>
                 <tbody>
                 <?php foreach ($page['rows'] as $l):

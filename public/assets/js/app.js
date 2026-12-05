@@ -4,29 +4,86 @@
 
   var doc = document;
 
-  // Theme toggle (light / dark), remembered per browser.
+  // Theme toggle (light / dark), remembered per browser. aria-pressed is true while the dark theme is on.
+  var darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+  function currentTheme() {
+    return doc.documentElement.getAttribute('data-theme') || (darkQuery.matches ? 'dark' : 'light');
+  }
+  function syncThemeButtons() {
+    var dark = currentTheme() === 'dark';
+    doc.querySelectorAll('[data-theme-toggle]').forEach(function (btn) {
+      btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+    });
+  }
   doc.querySelectorAll('[data-theme-toggle]').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      var root = doc.documentElement;
-      var current = root.getAttribute('data-theme') ||
-        (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-      var next = current === 'dark' ? 'light' : 'dark';
-      root.setAttribute('data-theme', next);
+      var next = currentTheme() === 'dark' ? 'light' : 'dark';
+      doc.documentElement.setAttribute('data-theme', next);
       try { localStorage.setItem('erp-theme', next); } catch (e) { /* ignore */ }
+      syncThemeButtons();
     });
   });
+  if (darkQuery.addEventListener) { darkQuery.addEventListener('change', syncThemeButtons); }
+  syncThemeButtons();
 
-  // Mobile navigation drawer.
-  doc.querySelectorAll('[data-nav-toggle]').forEach(function (btn) {
+  // Mobile navigation drawer: closes with Esc, the scrim or a link; focus moves in and back; the rest of the page is inert while open.
+  var sidebar = doc.getElementById('sidebar');
+  var mainArea = doc.querySelector('.main');
+  var mobileNav = window.matchMedia('(max-width: 960px)');
+  var navToggles = doc.querySelectorAll('[data-nav-toggle]');
+  var lastToggle = null;
+  function setNav(open, returnFocus) {
+    doc.body.classList.toggle('nav-open', open);
+    navToggles.forEach(function (b) { b.setAttribute('aria-expanded', open ? 'true' : 'false'); });
+    if (!sidebar) { return; }
+    // Off-canvas sidebar must not be reachable by keyboard while it is closed.
+    sidebar.inert = mobileNav.matches && !open;
+    if (mainArea) { mainArea.inert = mobileNav.matches && open; }
+    if (open) {
+      var first = sidebar.querySelector('a, button');
+      if (first) { first.focus(); }
+    } else if (returnFocus && lastToggle) {
+      lastToggle.focus();
+    }
+  }
+  navToggles.forEach(function (btn) {
     btn.addEventListener('click', function () {
-      var open = doc.body.classList.toggle('nav-open');
-      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      lastToggle = btn;
+      setNav(!doc.body.classList.contains('nav-open'), true);
     });
   });
   var scrim = doc.querySelector('.scrim');
-  if (scrim) {
-    scrim.addEventListener('click', function () { doc.body.classList.remove('nav-open'); });
+  if (scrim) { scrim.addEventListener('click', function () { setNav(false, true); }); }
+  doc.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && doc.body.classList.contains('nav-open')) { setNav(false, true); }
+  });
+  if (sidebar) {
+    sidebar.addEventListener('click', function (event) {
+      if (event.target.closest('a') && doc.body.classList.contains('nav-open')) { setNav(false, false); }
+    });
+    var onViewport = function () { setNav(doc.body.classList.contains('nav-open') && mobileNav.matches, false); };
+    if (mobileNav.addEventListener) { mobileNav.addEventListener('change', onViewport); }
+    onViewport();
   }
+
+  // Tables: header cells scope their column; stacked tables (small screens) take each cell's label from its header.
+  doc.querySelectorAll('table').forEach(function (table) {
+    var headRow = table.tHead && table.tHead.rows[0];
+    if (!headRow) { return; }
+    var labels = [];
+    Array.prototype.forEach.call(headRow.cells, function (th) {
+      if (th.tagName === 'TH' && !th.hasAttribute('scope')) { th.setAttribute('scope', 'col'); }
+      labels.push(th.textContent.trim());
+    });
+    if (!table.classList.contains('table-stack')) { return; }
+    Array.prototype.forEach.call(table.tBodies, function (body) {
+      Array.prototype.forEach.call(body.rows, function (row) {
+        Array.prototype.forEach.call(row.cells, function (cell, i) {
+          if (labels[i] && !cell.hasAttribute('data-label') && cell.colSpan === 1) { cell.setAttribute('data-label', labels[i]); }
+        });
+      });
+    });
+  });
 
   // Confirmation for destructive or irreversible actions.
   doc.addEventListener('submit', function (event) {

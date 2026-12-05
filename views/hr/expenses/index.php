@@ -36,7 +36,7 @@ use App\Support\Labels;
         <div class="empty"><strong>Nenhum relatório</strong>Junte as despesas de uma viagem ou compra e envie para aprovação.</div>
     <?php else: ?>
         <div class="table-wrap">
-            <table class="table">
+            <table class="table table-stack">
                 <thead><tr><th>Relatório</th><th>Colaborador</th><th>Projeto</th><th>Status</th><th class="right">Total</th></tr></thead>
                 <tbody>
                 <?php foreach ($page['rows'] as $r): ?>

@@ -40,7 +40,7 @@ use App\Support\Labels;
         <div class="empty"><strong>Nenhuma proposta</strong>Crie a primeira a partir de um lead ou cliente.</div>
     <?php else: ?>
         <div class="table-wrap">
-            <table class="table">
+            <table class="table table-stack">
                 <thead><tr><th>Proposta</th><th>Cliente</th><th>Status</th><th>Validade</th><th>Responsável</th><th class="right">Total</th></tr></thead>
                 <tbody>
                 <?php foreach ($page['rows'] as $p):

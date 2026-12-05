@@ -137,7 +137,21 @@ abstract class CrudController extends Controller
         }
 
         $sql = $this->listSql() . ($where ? ' WHERE ' . implode(' AND ', $where) : '');
-        $page = $this->db->paginate($sql, $params, $this->orderBy(), max(1, $request->int('page', 1)));
+
+        // Optional sorting by a listed column. The name must be one of columns() and a plain identifier,
+        // then it is applied to the result set (the same wrapping paginate() already uses for COUNT).
+        $sort = $request->str('sort');
+        $sortDir = strtolower($request->str('dir')) === 'desc' ? 'desc' : 'asc';
+        $orderBy = $this->orderBy();
+        $columns = $this->columns();
+        if ($sort !== '' && isset($columns[$sort]) && ($columns[$sort][1] ?? '') !== 'stock' && preg_match('/^[a-z_][a-z0-9_]*$/i', $sort) === 1) {
+            $sql = "SELECT * FROM ($sql) sorted";
+            $quoted = $this->db->driver() === 'mysql' ? "`$sort`" : "\"$sort\"";
+            $orderBy = "$quoted $sortDir";
+        } else {
+            $sort = '';
+        }
+        $page = $this->db->paginate($sql, $params, $orderBy, max(1, $request->int('page', 1)));
 
         [$plural, $singular] = $this->titles();
         return $this->view('crud/index', [
@@ -145,7 +159,9 @@ abstract class CrudController extends Controller
             'singular' => $singular,
             'description' => $this->description(),
             'basePath' => $this->basePath(),
-            'columns' => $this->columns(),
+            'columns' => $columns,
+            'sort' => $sort,
+            'sortDir' => $sortDir,
             'filters' => $this->filters(),
             'activeFilters' => $activeFilters,
             'search' => $search,

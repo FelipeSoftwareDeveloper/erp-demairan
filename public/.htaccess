@@ -23,6 +23,11 @@ DirectoryIndex index.php
     RewriteRule ^ index.php [L]
 </IfModule>
 
+<IfModule mod_mime.c>
+    # Self-hosted font (the CSP allows fonts from 'self' only)
+    AddType font/woff2 .woff2
+</IfModule>
+
 <IfModule mod_headers.c>
     Header always set Strict-Transport-Security "max-age=31536000" env=HTTPS
 </IfModule>
