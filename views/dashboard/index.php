@@ -19,12 +19,25 @@ $monthName = MONTHS_PT[(int) date('n')];
 </div>
 
 <?php if (isset($summary)): ?>
-    <?php $overdueCount = count($overdue ?? []); ?>
+    <?php
+    $overdueCount = count($overdue ?? []);
+    $marginPct = $summary['margin_pct'] === null ? null : (float) $summary['margin_pct'];
+    // Optional goal for the month's margin, in % of what was received (MARGIN_TARGET in .env).
+    $targetRaw = \App\Core\Env::get('MARGIN_TARGET');
+    $target = $targetRaw !== null && is_numeric($targetRaw) ? max(0.0, min(100.0, (float) $targetRaw)) : null;
+    $ringLabel = 'Margem de ' . ($marginPct === null ? 'zero, sem recebimentos no mês' : pct($marginPct) . ' do recebido')
+        . ($target !== null ? ', meta de ' . pct($target) : '');
+    ?>
     <div class="grid grid-hero">
-        <section class="kpi kpi-accent kpi-hero" aria-labelledby="margin-label">
-            <div class="kpi-label" id="margin-label">Margem de <?= e($monthName) ?></div>
-            <div class="kpi-value<?= $summary['margin'] < 0 ? ' is-negative' : '' ?>"><?= e(money($summary['margin'])) ?></div>
-            <div class="kpi-note"><?= $summary['margin_pct'] === null ? 'Sem recebimentos no mês' : e(pct($summary['margin_pct'])) . ' do que foi recebido' ?></div>
+        <section class="kpi-hero" aria-labelledby="margin-label">
+            <div class="ring-wrap">
+                <?= $this->partial('partials/ring', ['value' => max(0.0, (float) $marginPct), 'target' => $target, 'label' => $ringLabel]) ?>
+                <div class="ring-center">
+                    <span class="kpi-label" id="margin-label">Margem de <?= e($monthName) ?></span>
+                    <span class="kpi-value<?= $summary['margin'] < 0 ? ' is-negative' : '' ?>"><?= e(money($summary['margin'])) ?></span>
+                    <span class="kpi-note"><?= $marginPct === null ? 'Sem recebimentos no mês' : e(pct($marginPct)) . ' do recebido' ?></span>
+                </div>
+            </div>
             <dl class="hero-split">
                 <div><dt>Recebido</dt><dd><?= e(money($summary['received'])) ?></dd></div>
                 <div><dt>Faturado</dt><dd><?= e(money($summary['invoiced'])) ?></dd></div>
@@ -39,6 +52,10 @@ $monthName = MONTHS_PT[(int) date('n')];
                     </dd>
                 </div>
             </dl>
+            <?php if ($target !== null && $marginPct !== null): ?>
+                <?php $gap = $target / 100 * (float) $summary['received'] - (float) $summary['margin']; ?>
+                <p class="hero-goal"><?= $gap > 0 ? 'O ponto Dawn marca a meta de ' . e(pct($target)) . '. Faltam ' . e(money($gap)) . ' de margem para chegar nela.' : 'Meta de ' . e(pct($target)) . ' atingida neste mês.' ?></p>
+            <?php endif; ?>
         </section>
         <?php if (isset($monthly)): ?>
             <section class="card">
@@ -196,7 +213,14 @@ $monthName = MONTHS_PT[(int) date('n')];
                 <div class="card-header"><h3>Estoque abaixo do mínimo</h3></div>
                 <ul class="list">
                     <?php foreach ($lowStock as $p): ?>
-                        <li><a href="/catalog/products/<?= (int) $p['id'] ?>"><?= e($p['name']) ?></a><span class="badge badge-warning num"><?= e(num($p['stock_qty'])) ?> / mín. <?= e(num($p['min_stock'])) ?></span></li>
+                        <?php $stockPct = (float) $p['min_stock'] > 0 ? (float) $p['stock_qty'] / (float) $p['min_stock'] * 100 : 0.0; ?>
+                        <li>
+                            <span class="row">
+                                <span class="ring-inline"><?= $this->partial('partials/ring', ['size' => 'sm', 'value' => min(100.0, $stockPct), 'label' => 'Estoque em ' . num($stockPct, 0) . '% do mínimo']) ?></span>
+                                <a href="/catalog/products/<?= (int) $p['id'] ?>"><?= e($p['name']) ?></a>
+                            </span>
+                            <span class="muted caption num"><?= e(num($p['stock_qty'])) ?> de <?= e(num($p['min_stock'])) ?></span>
+                        </li>
                     <?php endforeach; ?>
                 </ul>
             </section>
