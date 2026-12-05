@@ -85,6 +85,81 @@
     });
   });
 
+  // Command bar (Ctrl K): filters the menu links the user can already see. No server search.
+  var cmd = doc.getElementById('cmd');
+  if (cmd && typeof cmd.showModal === 'function') {
+    var cmdInput = doc.getElementById('cmd-input');
+    var cmdEmpty = doc.getElementById('cmd-empty');
+    var cmdItems = Array.prototype.slice.call(cmd.querySelectorAll('[data-cmd-item]'));
+    var cmdActive = -1;
+    var cmdOpener = null;
+    var fold = function (s) { return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); };
+    var visibleItems = function () { return cmdItems.filter(function (li) { return !li.hidden; }); };
+    var setActive = function (index) {
+      var list = visibleItems();
+      cmdItems.forEach(function (li) {
+        var a = li.firstElementChild;
+        a.setAttribute('aria-selected', 'false');
+        a.classList.remove('is-active');
+      });
+      cmdActive = list.length ? Math.max(0, Math.min(list.length - 1, index)) : -1;
+      if (cmdActive < 0) { cmdInput.removeAttribute('aria-activedescendant'); return; }
+      var a = list[cmdActive].firstElementChild;
+      a.setAttribute('aria-selected', 'true');
+      a.classList.add('is-active');
+      cmdInput.setAttribute('aria-activedescendant', a.id);
+      a.scrollIntoView({ block: 'nearest' });
+    };
+    var filterItems = function () {
+      var q = fold(cmdInput.value.trim());
+      cmdItems.forEach(function (li) { li.hidden = q !== '' && fold(li.getAttribute('data-text')).indexOf(q) === -1; });
+      cmdEmpty.hidden = visibleItems().length > 0;
+      setActive(0);
+    };
+    var openCmd = function (opener) {
+      if (cmd.open) { return; }
+      cmdOpener = opener || doc.activeElement;
+      doc.body.classList.remove('nav-open');
+      cmdInput.value = '';
+      filterItems();
+      cmd.showModal();
+      cmdInput.focus();
+    };
+    doc.querySelectorAll('[data-cmd-open]').forEach(function (btn) {
+      btn.addEventListener('click', function () { openCmd(btn); });
+    });
+    doc.addEventListener('keydown', function (event) {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        if (cmd.open) { cmd.close(); } else { openCmd(null); }
+      }
+    });
+    cmdInput.addEventListener('input', filterItems);
+    cmdInput.addEventListener('keydown', function (event) {
+      if (event.key === 'ArrowDown') { event.preventDefault(); setActive(cmdActive + 1); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); setActive(cmdActive - 1); }
+      else if (event.key === 'Home') { event.preventDefault(); setActive(0); }
+      else if (event.key === 'End') { event.preventDefault(); setActive(visibleItems().length - 1); }
+      else if (event.key === 'Enter') {
+        var list = visibleItems();
+        if (list[cmdActive]) { event.preventDefault(); window.location.href = list[cmdActive].firstElementChild.href; }
+      }
+    });
+    cmd.addEventListener('mousemove', function (event) {
+      var li = event.target.closest('[data-cmd-item]');
+      if (li) { setActive(visibleItems().indexOf(li)); }
+    });
+    // Click on the backdrop closes it; Esc is handled by <dialog>.
+    cmd.addEventListener('click', function (event) { if (event.target === cmd) { cmd.close(); } });
+    cmd.addEventListener('close', function () {
+      if (cmdOpener && doc.contains(cmdOpener) && cmdOpener.offsetParent !== null) { cmdOpener.focus(); }
+      cmdOpener = null;
+    });
+  } else {
+    // Without <dialog> support the trigger has nothing to open.
+    doc.querySelectorAll('[data-cmd-open]').forEach(function (btn) { btn.hidden = true; });
+  }
+
   // Confirmation for destructive or irreversible actions.
   doc.addEventListener('submit', function (event) {
     var form = event.target;
