@@ -8,7 +8,6 @@ $monthName = MONTHS_PT[(int) date('n')];
 ?>
 <div class="page-header">
     <div>
-        <span class="eyebrow"><?= e(ucfirst($monthName) . ' de ' . date('Y')) ?></span>
         <h1><?= e($greeting . ', ' . explode(' ', (string) $user['name'])[0]) ?></h1>
         <p>O que pede a sua atenção hoje.</p>
     </div>
@@ -20,27 +19,36 @@ $monthName = MONTHS_PT[(int) date('n')];
 </div>
 
 <?php if (isset($summary)): ?>
-    <div class="grid grid-4">
-        <div class="kpi kpi-accent">
-            <div class="kpi-label">Recebido no mês</div>
-            <div class="kpi-value"><?= e(money($summary['received'])) ?></div>
-            <div class="kpi-note">Faturado: <?= e(money($summary['invoiced'])) ?></div>
-        </div>
-        <div class="kpi">
-            <div class="kpi-label">Custos do mês</div>
-            <div class="kpi-value"><?= e(money($summary['costs'])) ?></div>
-            <div class="kpi-note">Diretos <?= e(money($summary['direct'])) ?> · indiretos <?= e(money($summary['indirect'])) ?></div>
-        </div>
-        <div class="kpi">
-            <div class="kpi-label">Margem do mês</div>
-            <div class="kpi-value <?= $summary['margin'] < 0 ? 'danger-text' : '' ?>"><?= e(money($summary['margin'])) ?></div>
-            <div class="kpi-note"><?= $summary['margin_pct'] === null ? 'Sem recebimentos no mês' : e(pct($summary['margin_pct'])) . ' do recebido' ?></div>
-        </div>
-        <div class="kpi">
-            <div class="kpi-label">A receber</div>
-            <div class="kpi-value"><?= e(money($summary['receivable'])) ?></div>
-            <div class="kpi-note"><?= count($overdue ?? []) ? count($overdue) . ' fatura(s) em atraso' : 'Nenhuma fatura em atraso' ?></div>
-        </div>
+    <?php $overdueCount = count($overdue ?? []); ?>
+    <div class="grid grid-hero">
+        <section class="kpi kpi-accent kpi-hero" aria-labelledby="margin-label">
+            <div class="kpi-label" id="margin-label">Margem de <?= e($monthName) ?></div>
+            <div class="kpi-value<?= $summary['margin'] < 0 ? ' is-negative' : '' ?>"><?= e(money($summary['margin'])) ?></div>
+            <div class="kpi-note"><?= $summary['margin_pct'] === null ? 'Sem recebimentos no mês' : e(pct($summary['margin_pct'])) . ' do que foi recebido' ?></div>
+            <dl class="hero-split">
+                <div><dt>Recebido</dt><dd><?= e(money($summary['received'])) ?></dd></div>
+                <div><dt>Faturado</dt><dd><?= e(money($summary['invoiced'])) ?></dd></div>
+                <div>
+                    <dt>Custos</dt>
+                    <dd><?= e(money($summary['costs'])) ?><span class="cell-sub">diretos <?= e(money($summary['direct'])) ?> · indiretos <?= e(money($summary['indirect'])) ?></span></dd>
+                </div>
+                <div>
+                    <dt>A receber</dt>
+                    <dd><?= e(money($summary['receivable'])) ?>
+                        <span class="cell-sub"><?= $overdueCount ? '<a href="/sales/invoices?status=overdue">' . $overdueCount . ' em atraso</a>' : 'nenhuma em atraso' ?></span>
+                    </dd>
+                </div>
+            </dl>
+        </section>
+        <?php if (isset($monthly)): ?>
+            <section class="card">
+                <div class="card-header">
+                    <h3>Receita recebida x custos</h3>
+                    <a class="btn btn-ghost btn-sm" href="/finance">Visão financeira <?= icon('arrow-right') ?></a>
+                </div>
+                <?= $this->partial('partials/chart_bars', ['series' => $monthly]) ?>
+            </section>
+        <?php endif; ?>
     </div>
 <?php elseif (isset($receivable)): ?>
     <div class="grid grid-4">
@@ -53,16 +61,6 @@ $monthName = MONTHS_PT[(int) date('n')];
 
 <div class="grid grid-main mt-6">
     <div class="stack">
-        <?php if (isset($monthly)): ?>
-            <section class="card">
-                <div class="card-header">
-                    <h3>Receita recebida x custos</h3>
-                    <a class="btn btn-ghost btn-sm" href="/finance">Visão financeira <?= icon('arrow-right', ) ?></a>
-                </div>
-                <?= $this->partial('partials/chart_bars', ['series' => $monthly]) ?>
-            </section>
-        <?php endif; ?>
-
         <?php if (isset($overdue)): ?>
             <section class="card card-flush">
                 <div class="card-header">
@@ -73,7 +71,7 @@ $monthName = MONTHS_PT[(int) date('n')];
                     <div class="empty">Tudo em dia. Nenhuma fatura vencida.</div>
                 <?php else: ?>
                     <div class="table-wrap">
-                        <table class="table">
+                        <table class="table table-stack">
                             <thead><tr><th>Fatura</th><th>Cliente</th><th>Vencimento</th><th class="right">Em aberto</th></tr></thead>
                             <tbody>
                             <?php foreach ($overdue as $inv): ?>
@@ -101,7 +99,7 @@ $monthName = MONTHS_PT[(int) date('n')];
                     <div class="empty">Nenhuma proposta aberta.</div>
                 <?php else: ?>
                     <div class="table-wrap">
-                        <table class="table">
+                        <table class="table table-stack">
                             <thead><tr><th>Proposta</th><th>Cliente</th><th>Status</th><th class="right">Total</th></tr></thead>
                             <tbody>
                             <?php foreach ($openProposals as $p): ?>

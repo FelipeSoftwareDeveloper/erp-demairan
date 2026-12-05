@@ -88,10 +88,59 @@ final class Request
         return $this->path . ($this->query ? '?' . http_build_query($this->query) : '');
     }
 
-    /** Raw request body (JSON APIs). Read once from php://input when not given. */
-    public function rawBody(): string
+    /**
+     * Raw request body (JSON APIs). Read once from php://input when not given.
+     * With $maxBytes, reads at most $maxBytes + 1 bytes, so callers can reject oversized bodies without buffering them.
+     */
+    public function rawBody(?int $maxBytes = null): string
     {
-        return $this->raw ??= (string) file_get_contents('php://input');
+        if ($this->raw === null) {
+            $this->raw = $maxBytes === null
+                ? (string) file_get_contents('php://input')
+                : (string) file_get_contents('php://input', false, null, 0, $maxBytes + 1);
+        }
+        return $this->raw;
+    }
+
+    /** URL path exactly as sent (still percent-encoded), without the query. Used for request signatures. */
+    public function rawPath(): string
+    {
+        $uri = (string) ($this->server['REQUEST_URI'] ?? $this->path);
+        $path = explode('?', $uri, 2)[0];
+        return $path === '' ? '/' : $path;
+    }
+
+    /** Query string exactly as sent. */
+    public function rawQuery(): string
+    {
+        if (isset($this->server['QUERY_STRING']) && is_string($this->server['QUERY_STRING'])) {
+            return $this->server['QUERY_STRING'];
+        }
+        $uri = (string) ($this->server['REQUEST_URI'] ?? '');
+        return str_contains($uri, '?') ? explode('?', $uri, 2)[1] : '';
+    }
+
+    /** Whether the request reached PHP over HTTPS. X-Forwarded-Proto counts only when $trustProxy. */
+    public function isHttps(bool $trustProxy = false): bool
+    {
+        $https = strtolower((string) ($this->server['HTTPS'] ?? ''));
+        if ($https !== '' && $https !== 'off') {
+            return true;
+        }
+        if ((string) ($this->server['SERVER_PORT'] ?? '') === '443') {
+            return true;
+        }
+        return $trustProxy && strtolower((string) $this->header('X-Forwarded-Proto')) === 'https';
+    }
+
+    /** Host name the client asked for (Host header), lowercase and without the port. */
+    public function host(): string
+    {
+        $host = strtolower((string) ($this->server['HTTP_HOST'] ?? $this->server['SERVER_NAME'] ?? ''));
+        if (str_starts_with($host, '[')) {
+            return substr($host, 0, (int) strpos($host, ']') + 1);
+        }
+        return explode(':', $host, 2)[0];
     }
 
     public function withRawBody(string $raw): self

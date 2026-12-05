@@ -44,6 +44,15 @@ $short = static fn (float $v) => $v >= 1000000 ? num($v / 1000000, 1) . ' mi' : 
         </g>
     <?php endforeach; ?>
 </svg>
+<table class="sr-only">
+    <caption>Receita recebida e custos por mês</caption>
+    <thead><tr><th scope="col">Mês</th><th scope="col">Receita recebida</th><th scope="col">Custos</th></tr></thead>
+    <tbody>
+        <?php foreach ($series as $s): ?>
+            <tr><th scope="row"><?= e($s['label']) ?></th><td><?= e(money($s['revenue'])) ?></td><td><?= e(money($s['costs'])) ?></td></tr>
+        <?php endforeach; ?>
+    </tbody>
+</table>
 <div class="legend mt-2">
     <span><i class="swatch swatch-revenue"></i> Receita recebida</span>
     <span><i class="swatch swatch-cost"></i> Custos</span>

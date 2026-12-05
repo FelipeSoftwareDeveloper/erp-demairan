@@ -12,5 +12,6 @@ return [
     App\Modules\Hr\Module::class,
     App\Modules\Calendar\Module::class,
     App\Modules\Mcp\Module::class,
+    App\Modules\Integration\Module::class,
     App\Modules\Admin\Module::class,
 ];

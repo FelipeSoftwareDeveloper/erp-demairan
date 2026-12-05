@@ -12,6 +12,7 @@ $isSales = in_array($c['type'], ['lead', 'client'], true);
             <h1><?= e($c['trade_name'] ?: $c['name']) ?></h1>
             <?= badge('contact_type', $c['type']) ?>
             <?= badge('funnel_stage', $c['funnel_stage']) ?>
+            <?= badge('contact_source', $c['source'] ?? null) ?>
         </div>
         <?php if ($c['trade_name']): ?><p><?= e($c['name']) ?></p><?php endif; ?>
     </div>
@@ -22,6 +23,12 @@ $isSales = in_array($c['type'], ['lead', 'client'], true);
         <a class="btn btn-primary" href="/crm/contacts/<?= (int) $c['id'] ?>/edit"><?= icon('edit') ?> Editar</a>
     </div>
 </div>
+
+<?php if (!empty($c['archived_at'])): ?>
+    <div class="alert alert-warning" role="note"><?= icon('alert') ?> <span>Contato arquivado em <?= e(datetime_br($c['archived_at'])) ?>: foi excluído no CRM. Pedidos e faturas continuam preservados.</span></div>
+<?php elseif (($c['source'] ?? null) === 'crm'): ?>
+    <div class="alert alert-info" role="note"><?= icon('info') ?> <span>Gerenciado no CRM: os dados cadastrais vêm de lá. Interações e propostas continuam sendo registradas aqui.</span></div>
+<?php endif; ?>
 
 <div class="grid grid-main">
     <div class="stack">
@@ -142,6 +149,9 @@ $isSales = in_array($c['type'], ['lead', 'client'], true);
         <?php if ($isSales): ?>
             <section class="card">
                 <div class="card-header"><h3>Etapa do funil</h3></div>
+                <?php if (($c['source'] ?? null) === 'crm'): ?>
+                    <p class="mb-0"><?= badge('funnel_stage', $c['funnel_stage']) ?> <span class="muted">Gerenciada no CRM.</span></p>
+                <?php else: ?>
                 <form method="post" action="/crm/contacts/<?= (int) $c['id'] ?>/stage" class="row">
                     <?= csrf_field() ?>
                     <input type="hidden" name="back" value="contact">
@@ -153,6 +163,7 @@ $isSales = in_array($c['type'], ['lead', 'client'], true);
                     </select>
                     <button class="btn btn-secondary" type="submit">Mover</button>
                 </form>
+                <?php endif; ?>
             </section>
         <?php endif; ?>
 

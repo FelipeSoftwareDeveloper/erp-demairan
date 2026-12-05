@@ -135,8 +135,8 @@ final class OAuthController extends Controller
         $response = Response::html($html);
         // The approval answers with a redirect to the client; browsers apply form-action to that redirect.
         $origin = self::origin($redirectUri);
-        $response->headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; "
-            . "font-src https://fonts.gstatic.com; img-src 'self' data:; form-action 'self' $origin; frame-ancestors 'none'; base-uri 'self'";
+        $response->headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; "
+            . "font-src 'self'; img-src 'self' data:; form-action 'self' $origin; frame-ancestors 'none'; base-uri 'self'";
         return $response;
     }
 

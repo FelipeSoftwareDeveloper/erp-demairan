@@ -18,6 +18,7 @@ $transitions = [
         <div class="row">
             <h1><?= e($o['title']) ?></h1>
             <?= badge('order_status', $o['status']) ?>
+            <?php if ((int) $o['review_required']): ?><span class="badge badge-warning">Revisar</span><?php endif; ?>
         </div>
         <p>
             <a href="/crm/contacts/<?= (int) $o['contact_id'] ?>"><?= e($o['contact_name']) ?></a>
@@ -35,6 +36,22 @@ $transitions = [
         <?php endforeach; ?>
     </div>
 </div>
+
+<?php if ((int) $o['review_required'] || $o['review_notes']): ?>
+    <div class="alert <?= (int) $o['review_required'] ? 'alert-warning' : 'alert-info' ?>" role="note">
+        <?= icon((int) $o['review_required'] ? 'alert' : 'info') ?>
+        <div>
+            <strong><?= (int) $o['review_required'] ? 'Este pedido precisa de revisão' : 'Histórico de revisão' ?></strong>
+            <p class="mb-0"><?= nl2br(e((string) $o['review_notes'])) ?></p>
+            <?php if ((int) $o['review_required'] && can('manage')): ?>
+                <form method="post" action="/sales/orders/<?= $id ?>/reviewed" class="mt-2">
+                    <?= csrf_field() ?>
+                    <button class="btn btn-secondary btn-sm" type="submit"><?= icon('check') ?> Marcar como revisado</button>
+                </form>
+            <?php endif; ?>
+        </div>
+    </div>
+<?php endif; ?>
 
 <div class="grid grid-main">
     <div class="stack">

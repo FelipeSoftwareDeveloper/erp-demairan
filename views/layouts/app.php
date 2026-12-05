@@ -22,7 +22,7 @@ foreach ($app->modules->enabledModules() as $m) {
 <?= $this->partial('partials/head', ['title' => $title ?? '']) ?>
 </head>
 <body>
-<a class="sr-only" href="#content">Pular para o conteúdo</a>
+<a class="skip-link" href="#content">Pular para o conteúdo</a>
 <div class="shell">
     <aside class="sidebar" id="sidebar" aria-label="Menu principal">
         <a class="brand" href="/" aria-label="ERP, página inicial">
@@ -51,7 +51,7 @@ foreach ($app->modules->enabledModules() as $m) {
                     <div class="user-chip-role"><?= e(Labels::label('role', $user['role'] ?? null)) ?></div>
                 </div>
                 <div class="sidebar-actions">
-                    <button type="button" class="icon-btn" data-theme-toggle aria-label="Alternar tema claro e escuro" title="Tema"><?= icon('sun') ?></button>
+                    <button type="button" class="icon-btn" data-theme-toggle aria-pressed="false" aria-label="Tema escuro" title="Tema escuro"><span class="i-moon"><?= icon('moon') ?></span><span class="i-sun"><?= icon('sun') ?></span></button>
                     <form method="post" action="/logout" class="inline-form">
                         <?= csrf_field() ?>
                         <button type="submit" class="icon-btn" aria-label="Sair" title="Sair"><?= icon('logout') ?></button>
@@ -66,9 +66,9 @@ foreach ($app->modules->enabledModules() as $m) {
         <header class="topbar">
             <button type="button" class="icon-btn" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="Abrir menu"><?= icon('menu') ?></button>
             <a class="brand brand-compact" href="/"><?= $this->partial('partials/logo', ['negative' => true]) ?><span class="brand-name">ERP</span></a>
-            <button type="button" class="icon-btn" data-theme-toggle aria-label="Alternar tema"><?= icon('sun') ?></button>
+            <button type="button" class="icon-btn" data-theme-toggle aria-pressed="false" aria-label="Tema escuro" title="Tema escuro"><span class="i-moon"><?= icon('moon') ?></span><span class="i-sun"><?= icon('sun') ?></span></button>
         </header>
-        <main class="content" id="content">
+        <main class="content" id="content" tabindex="-1">
             <?= $this->partial('partials/flash') ?>
             <?= $content ?>
         </main>

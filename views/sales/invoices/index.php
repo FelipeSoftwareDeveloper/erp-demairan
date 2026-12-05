@@ -38,7 +38,7 @@ use App\Support\Labels;
         <div class="empty"><strong>Nenhuma fatura</strong>Emita faturas a partir de um pedido.</div>
     <?php else: ?>
         <div class="table-wrap">
-            <table class="table">
+            <table class="table table-stack">
                 <thead><tr><th>Fatura</th><th>Cliente</th><th>Vencimento</th><th>Status</th><th class="right">Pago</th><th class="right">Valor</th></tr></thead>
                 <tbody>
                 <?php foreach ($page['rows'] as $inv): ?>

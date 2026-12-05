@@ -83,6 +83,25 @@ abstract class CrudController extends Controller
         return $data;
     }
 
+    /**
+     * Runs after an insert/update, inside the same transaction (fire hooks here).
+     *
+     * @param array<string, mixed> $data
+     * @param array<string, mixed>|null $existing row before the change; null on insert
+     */
+    protected function afterSave(int $id, array $data, ?array $existing): void
+    {
+    }
+
+    /**
+     * Runs after a delete, inside the same transaction.
+     *
+     * @param array<string, mixed> $row the deleted row
+     */
+    protected function afterDelete(array $row): void
+    {
+    }
+
     /** Return an error message to block deletion. */
     protected function deleteBlocker(array $row): ?string
     {
@@ -93,6 +112,9 @@ abstract class CrudController extends Controller
     {
         $where = [];
         $params = [];
+        if (($scope = $this->listScope($request)) !== null) {
+            $where[] = $scope;
+        }
 
         $search = $request->str('q');
         if ($search !== '' && $this->searchColumns()) {
@@ -115,7 +137,21 @@ abstract class CrudController extends Controller
         }
 
         $sql = $this->listSql() . ($where ? ' WHERE ' . implode(' AND ', $where) : '');
-        $page = $this->db->paginate($sql, $params, $this->orderBy(), max(1, $request->int('page', 1)));
+
+        // Optional sorting by a listed column. The name must be one of columns() and a plain identifier,
+        // then it is applied to the result set (the same wrapping paginate() already uses for COUNT).
+        $sort = $request->str('sort');
+        $sortDir = strtolower($request->str('dir')) === 'desc' ? 'desc' : 'asc';
+        $orderBy = $this->orderBy();
+        $columns = $this->columns();
+        if ($sort !== '' && isset($columns[$sort]) && ($columns[$sort][1] ?? '') !== 'stock' && preg_match('/^[a-z_][a-z0-9_]*$/i', $sort) === 1) {
+            $sql = "SELECT * FROM ($sql) sorted";
+            $quoted = $this->db->driver() === 'mysql' ? "`$sort`" : "\"$sort\"";
+            $orderBy = "$quoted $sortDir";
+        } else {
+            $sort = '';
+        }
+        $page = $this->db->paginate($sql, $params, $orderBy, max(1, $request->int('page', 1)));
 
         [$plural, $singular] = $this->titles();
         return $this->view('crud/index', [
@@ -123,14 +159,27 @@ abstract class CrudController extends Controller
             'singular' => $singular,
             'description' => $this->description(),
             'basePath' => $this->basePath(),
-            'columns' => $this->columns(),
+            'columns' => $columns,
+            'sort' => $sort,
+            'sortDir' => $sortDir,
             'filters' => $this->filters(),
             'activeFilters' => $activeFilters,
             'search' => $search,
             'page' => $page,
             'canWrite' => $this->writeAbility() === null || $this->auth->can($this->writeAbility()),
             'rowUrl' => fn (array $row) => $this->rowUrl($row),
+            'toggles' => $this->listToggles($request),
         ]);
+    }
+
+    /**
+     * Checkboxes of the list filter form (query value "1"), usually read back in listScope().
+     *
+     * @return array<string, array{0: string, 1: bool}> query name => [label, checked]
+     */
+    protected function listToggles(Request $request): array
+    {
+        return [];
     }
 
     public function create(Request $request): Response
@@ -149,7 +198,11 @@ abstract class CrudController extends Controller
         $data = $this->validated($request, $this->basePath() . '/create');
         $data = $this->beforeSave($data, null, $request);
         $data['created_at'] = $data['updated_at'] = $this->now();
-        $id = $this->db->insert($this->table(), $data);
+        $id = $this->db->transaction(function () use ($data): int {
+            $id = $this->db->insert($this->table(), $data);
+            $this->afterSave($id, $data, null);
+            return $id;
+        });
         return $this->redirect($this->afterSaveUrl($id), $this->titles()[1] . ' salvo.');
     }
 
@@ -164,10 +217,29 @@ abstract class CrudController extends Controller
     {
         $this->authorizeWrite();
         $row = $this->findOrFail($this->table(), $id);
-        $data = $this->validated($request, $this->basePath() . "/$id/edit");
+        $back = $this->basePath() . "/$id/edit";
+        $locked = $this->lockedFields($row);
+        // Locked fields are not on the form; a caller that sends a different value (MCP) gets a clear error.
+        $changed = [];
+        foreach ($locked as $name) {
+            if (array_key_exists($name, $request->body)
+                && mb_strtolower(trim((string) ($request->body[$name] ?? ''))) !== mb_strtolower(trim((string) ($row[$name] ?? '')))) {
+                $changed[$name] = $this->lockedMessage();
+            }
+        }
+        if ($changed) {
+            $this->fail($changed, $back, $this->lockedMessage());
+        }
+        $data = $this->validated($request, $back, $row);
+        foreach ($locked as $name) {
+            $data[$name] = $row[$name] ?? null;
+        }
         $data = $this->beforeSave($data, $row, $request);
         $data['updated_at'] = $this->now();
-        $this->db->update($this->table(), $data, 'id = ?', [$id]);
+        $this->db->transaction(function () use ($id, $data, $row): void {
+            $this->db->update($this->table(), $data, 'id = ?', [$id]);
+            $this->afterSave($id, $data, $row);
+        });
         return $this->redirect($this->afterSaveUrl($id), 'Alterações salvas.');
     }
 
@@ -179,7 +251,10 @@ abstract class CrudController extends Controller
             return $this->redirect($this->basePath(), $blocker, 'danger');
         }
         try {
-            $this->db->delete($this->table(), 'id = ?', [$id]);
+            $this->db->transaction(function () use ($id, $row): void {
+                $this->db->delete($this->table(), 'id = ?', [$id]);
+                $this->afterDelete($row);
+            });
         } catch (PDOException) {
             return $this->redirect(
                 $this->basePath() . "/$id/edit",
@@ -203,18 +278,52 @@ abstract class CrudController extends Controller
             'title' => $row ? "Editar " . mb_strtolower($singular) : "Novo " . mb_strtolower($singular),
             'plural' => $plural,
             'basePath' => $this->basePath(),
-            'fields' => $this->resolvedFields(),
+            'fields' => $this->resolvedFields($row),
             'values' => $values,
             'row' => $row,
+            'notice' => $row ? $this->formNotice($row) : null,
         ]);
     }
 
+    /**
+     * Fields of $row that cannot be edited here (shown read-only, ignored on save).
+     *
+     * @param array<string, mixed> $row
+     * @return list<string>
+     */
+    protected function lockedFields(array $row): array
+    {
+        return [];
+    }
+
+    protected function lockedMessage(): string
+    {
+        return 'Este campo não pode ser alterado aqui.';
+    }
+
+    /** Optional notice shown on top of the edit form. */
+    protected function formNotice(array $row): ?string
+    {
+        return null;
+    }
+
+    /**
+     * Extra SQL condition for the list (e.g. hide archived rows), or null.
+     */
+    protected function listScope(Request $request): ?string
+    {
+        return null;
+    }
+
     /** @return array<string, mixed> */
-    protected function validated(Request $request, string $backTo): array
+    protected function validated(Request $request, string $backTo, ?array $row = null): array
     {
         $rules = [];
         $labels = [];
-        foreach ($this->resolvedFields() as $field) {
+        foreach ($this->resolvedFields($row) as $field) {
+            if (!empty($field['locked'])) {
+                continue;
+            }
             $parts = [];
             if (!empty($field['required'])) {
                 $parts[] = 'required';
@@ -250,15 +359,21 @@ abstract class CrudController extends Controller
         return $this->writeAbility();
     }
 
-    /** @return list<array<string, mixed>> fields with callable options resolved */
-    protected function resolvedFields(): array
+    /**
+     * Fields with callable options resolved; with a row, locked fields are flagged ('locked' => true).
+     *
+     * @return list<array<string, mixed>>
+     */
+    protected function resolvedFields(?array $row = null): array
     {
-        return array_map(static function (array $field): array {
+        $locked = $row === null ? [] : $this->lockedFields($row);
+        return array_map(static function (array $field) use ($locked): array {
             $field['type'] ??= 'text';
             if (isset($field['options']) && is_callable($field['options'])) {
                 $field['options'] = ($field['options'])();
             }
             $field['options'] ??= [];
+            $field['locked'] = in_array($field['name'], $locked, true);
             return $field;
         }, $this->fields());
     }

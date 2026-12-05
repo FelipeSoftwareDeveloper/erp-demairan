@@ -10,6 +10,10 @@ return [
     'debug' => Env::bool('APP_DEBUG'),
     'url' => rtrim(Env::get('APP_URL', 'http://localhost:8000'), '/'),
     'secure_cookies' => Env::bool('SESSION_SECURE'),
+    // Encryption key for secrets at rest (base64:...), see App\Core\Crypto.
+    'app_key' => Env::get('APP_KEY', ''),
+    // Trust X-Forwarded-Proto when deciding whether a request came over HTTPS.
+    'trust_proxy' => Env::bool('TRUST_PROXY'),
 
     'database' => [
         // mysql | pgsql  (sqlite is supported for local demos only)

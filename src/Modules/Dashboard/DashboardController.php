@@ -45,10 +45,10 @@ final class DashboardController extends Controller
 
         if ($modules->enabled('crm')) {
             $data['funnel'] = $this->db->pairs(
-                "SELECT funnel_stage, COUNT(*) FROM contacts WHERE type = 'lead' AND funnel_stage IS NOT NULL GROUP BY funnel_stage"
+                "SELECT funnel_stage, COUNT(*) FROM contacts WHERE type = 'lead' AND funnel_stage IS NOT NULL AND archived_at IS NULL GROUP BY funnel_stage"
             );
             $data['pipelineValue'] = (float) $this->db->value(
-                "SELECT COALESCE(SUM(expected_value), 0) FROM contacts WHERE type = 'lead' AND funnel_stage NOT IN ('lost', 'won')"
+                "SELECT COALESCE(SUM(expected_value), 0) FROM contacts WHERE type = 'lead' AND funnel_stage NOT IN ('lost', 'won') AND archived_at IS NULL"
             );
         }
 

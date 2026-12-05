@@ -30,6 +30,9 @@ use App\Support\Labels;
                         <span><?= e($item['owner_name'] ?: 'Sem responsável') ?></span>
                         <?php if ($item['expected_value']): ?><span class="num"><?= e(money($item['expected_value'])) ?></span><?php endif; ?>
                     </div>
+                    <?php if (($item['source'] ?? null) === 'crm'): ?>
+                        <div class="mt-2"><?= badge('contact_source', 'crm') ?></div>
+                    <?php else: ?>
                     <form method="post" action="/crm/contacts/<?= (int) $item['id'] ?>/stage">
                         <?= csrf_field() ?>
                         <label class="sr-only" for="stage_<?= (int) $item['id'] ?>">Mover para</label>
@@ -40,6 +43,7 @@ use App\Support\Labels;
                         </select>
                         <noscript><button class="btn btn-secondary btn-sm mt-2" type="submit">Mover</button></noscript>
                     </form>
+                    <?php endif; ?>
                 </article>
             <?php endforeach; ?>
         </section>

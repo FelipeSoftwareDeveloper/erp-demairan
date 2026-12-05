@@ -13,6 +13,9 @@ use Closure;
  *  - can (string): ability required (see Auth::can)
  *  - stateless (bool): no session cookie and no CSRF check; the controller authenticates
  *    the request itself (OAuth endpoints and the MCP endpoint, called by machines). CORS is allowed.
+ *  - integration (bool): signed server-to-server API of the CRM integration. Like stateless,
+ *    but without CORS and with JSON error bodies (see App::respond).
+ *  - module => null: skips the module switch, so the controller can answer itself when the module is off.
  * Path params: {id} and any name ending in "id" match digits; others match one segment.
  */
 final class Router

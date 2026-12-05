@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace App\Modules\Catalog;
 
 use App\Core\CrudController;
-use App\Core\Database;
 use App\Core\HttpException;
+use App\Core\Hooks;
 use App\Core\Request;
 use App\Core\Response;
 use App\Support\Labels;
@@ -108,6 +108,16 @@ final class ProductsController extends CrudController
         return $data;
     }
 
+    protected function afterSave(int $id, array $data, ?array $existing): void
+    {
+        Hooks::fire('catalog.product.saved', $this->db, $id, $existing);
+    }
+
+    protected function afterDelete(array $row): void
+    {
+        Hooks::fire('catalog.product.deleted', $this->db, $row);
+    }
+
     public function show(Request $request, int $id): Response
     {
         $product = $this->findOrFail('products', $id);
@@ -151,30 +161,15 @@ final class ProductsController extends CrudController
         }
 
         try {
-            $this->db->transaction(function (Database $db) use ($id, $data): void {
-                // Re-read inside the transaction so concurrent movements do not overwrite each other.
-                $current = (float) $db->value('SELECT stock_qty FROM products WHERE id = ?', [$id]);
-                $qty = (float) $data['quantity'];
-                $balance = match ($data['direction']) {
-                    'in' => $current + $qty,
-                    'out' => $current - $qty,
-                    'adjust' => $qty, // adjust sets the counted balance
-                };
-                if ($balance < 0) {
-                    throw new RuntimeException('Saldo insuficiente: há ' . num($current, 2) . ' disponíveis.');
-                }
-                $db->insert('stock_movements', [
-                    'product_id' => $id,
-                    'direction' => $data['direction'],
-                    'quantity' => $data['direction'] === 'adjust' ? number_format($balance - $current, 2, '.', '') : $data['quantity'],
-                    'balance_after' => number_format($balance, 2, '.', ''),
-                    'reason' => $data['reason'],
-                    'reference' => $data['reference'],
-                    'user_id' => $this->auth->id(),
-                    'moved_at' => $data['moved_at'] . ' ' . date('H:i:s'),
-                ]);
-                $db->update('products', ['stock_qty' => number_format($balance, 2, '.', ''), 'updated_at' => $this->now()], 'id = ?', [$id]);
-            });
+            (new StockService($this->db))->move(
+                $id,
+                $data['direction'],
+                (string) $data['quantity'],
+                $data['reason'],
+                $data['reference'],
+                $this->auth->id(),
+                $data['moved_at'],
+            );
         } catch (RuntimeException $e) {
             $this->fail(['quantity' => $e->getMessage()], "/catalog/products/$id#movements", $e->getMessage());
         }

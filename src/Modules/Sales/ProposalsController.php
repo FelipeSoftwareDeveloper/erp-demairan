@@ -186,7 +186,7 @@ final class ProposalsController extends Controller
             'values' => $values,
             'items' => $items ?: [['kind' => 'license', 'quantity' => '1']],
             'proposal' => $proposal,
-            'contacts' => $this->db->pairs("SELECT id, name FROM contacts WHERE type IN ('lead', 'client') ORDER BY name"),
+            'contacts' => $this->db->pairs("SELECT id, name FROM contacts WHERE type IN ('lead', 'client') AND archived_at IS NULL ORDER BY name"),
             'projects' => $this->projectOptions(),
             'products' => $this->app->modules->enabled('catalog')
                 ? $this->db->all('SELECT id, sku, name, price, type FROM products WHERE active = 1 ORDER BY name')

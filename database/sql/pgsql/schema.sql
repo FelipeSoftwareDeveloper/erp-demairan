@@ -387,3 +387,131 @@ CREATE TABLE oauth_tokens (
 
 CREATE INDEX idx_oauth_tokens_user_id ON oauth_tokens (user_id);
 
+-- 2026_12_03_000008_create_password_tokens
+CREATE TABLE password_tokens (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    token_hash VARCHAR(64) NOT NULL UNIQUE,
+    expires_at TIMESTAMP(0) NOT NULL,
+    created_at TIMESTAMP(0) NULL,
+    CONSTRAINT fk_password_tokens_user_id FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+
+-- 2026_12_04_000009_create_integration_tables
+CREATE TABLE integration_credentials (
+    id BIGSERIAL PRIMARY KEY,
+    key_id VARCHAR(40) NOT NULL UNIQUE,
+    secret_enc TEXT NOT NULL,
+    direction VARCHAR(10) NOT NULL,
+    scopes VARCHAR(190) NOT NULL,
+    status VARCHAR(10) NOT NULL DEFAULT 'active',
+    last_used_at TIMESTAMP(0) NULL,
+    revoked_at TIMESTAMP(0) NULL,
+    created_by BIGINT NULL,
+    created_at TIMESTAMP(0) NULL,
+    updated_at TIMESTAMP(0) NULL,
+    CONSTRAINT fk_integration_credentials_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+
+CREATE INDEX idx_integration_credentials_direction_status ON integration_credentials (direction, status);
+
+CREATE TABLE integration_settings (
+    id BIGSERIAL PRIMARY KEY,
+    setting_key VARCHAR(60) NOT NULL UNIQUE,
+    value TEXT NULL,
+    updated_at TIMESTAMP(0) NULL
+);
+
+CREATE TABLE integration_outbox (
+    id BIGSERIAL PRIMARY KEY,
+    event_id VARCHAR(50) NOT NULL UNIQUE,
+    type VARCHAR(40) NOT NULL,
+    entity_type VARCHAR(30) NOT NULL,
+    entity_id VARCHAR(40) NOT NULL,
+    payload TEXT NOT NULL,
+    status VARCHAR(10) NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at TIMESTAMP(0) NULL,
+    last_error VARCHAR(255) NULL,
+    sent_at TIMESTAMP(0) NULL,
+    created_at TIMESTAMP(0) NOT NULL
+);
+
+CREATE INDEX idx_integration_outbox_status_next_attempt_at ON integration_outbox (status, next_attempt_at);
+
+CREATE TABLE integration_inbox (
+    id BIGSERIAL PRIMARY KEY,
+    event_id VARCHAR(50) NOT NULL UNIQUE,
+    type VARCHAR(40) NOT NULL,
+    entity_type VARCHAR(30) NULL,
+    entity_id VARCHAR(40) NULL,
+    occurred_at VARCHAR(32) NOT NULL,
+    payload TEXT NOT NULL,
+    status VARCHAR(10) NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    error VARCHAR(255) NULL,
+    received_at TIMESTAMP(0) NOT NULL,
+    processed_at TIMESTAMP(0) NULL
+);
+
+CREATE INDEX idx_integration_inbox_status ON integration_inbox (status);
+
+CREATE TABLE integration_nonces (
+    id BIGSERIAL PRIMARY KEY,
+    key_id VARCHAR(40) NOT NULL,
+    nonce VARCHAR(40) NOT NULL,
+    created_at TIMESTAMP(0) NOT NULL,
+    expires_at TIMESTAMP(0) NOT NULL
+);
+
+CREATE UNIQUE INDEX uq_integration_nonces_key_id_nonce ON integration_nonces (key_id, nonce);
+
+CREATE INDEX idx_integration_nonces_key_id_created_at ON integration_nonces (key_id, created_at);
+
+CREATE INDEX idx_integration_nonces_expires_at ON integration_nonces (expires_at);
+
+CREATE TABLE crm_links (
+    id BIGSERIAL PRIMARY KEY,
+    local_type VARCHAR(20) NOT NULL,
+    local_id INTEGER NOT NULL,
+    remote_type VARCHAR(20) NOT NULL,
+    remote_id VARCHAR(40) NOT NULL,
+    remote_occurred_at VARCHAR(32) NULL,
+    synced_at TIMESTAMP(0) NULL
+);
+
+CREATE UNIQUE INDEX uq_crm_links_remote_type_remote_id_local_type ON crm_links (remote_type, remote_id, local_type);
+
+CREATE INDEX idx_crm_links_local_type_local_id ON crm_links (local_type, local_id);
+
+CREATE TABLE integration_log (
+    id BIGSERIAL PRIMARY KEY,
+    direction VARCHAR(3) NOT NULL,
+    route VARCHAR(120) NOT NULL,
+    event_type VARCHAR(40) NULL,
+    key_id VARCHAR(40) NULL,
+    http_status INTEGER NULL,
+    latency_ms INTEGER NULL,
+    error VARCHAR(255) NULL,
+    created_at TIMESTAMP(0) NOT NULL
+);
+
+CREATE INDEX idx_integration_log_created_at ON integration_log (created_at);
+
+-- 2026_12_04_000010_add_integration_columns
+ALTER TABLE contacts ADD COLUMN source VARCHAR(10) NULL;
+
+ALTER TABLE contacts ADD COLUMN archived_at TIMESTAMP(0) NULL;
+
+ALTER TABLE contacts ADD COLUMN address VARCHAR(255) NULL;
+
+ALTER TABLE contacts ADD COLUMN postal_code VARCHAR(20) NULL;
+
+ALTER TABLE contacts ADD COLUMN country VARCHAR(60) NULL;
+
+CREATE INDEX idx_contacts_source ON contacts (source);
+
+ALTER TABLE orders ADD COLUMN review_required SMALLINT NOT NULL DEFAULT 0;
+
+ALTER TABLE orders ADD COLUMN review_notes TEXT NULL;
+
